@@ -71,13 +71,11 @@ test.describe("Slice 2 Costume admin CRUD & 100-costume Lookbook E2E", () => {
 
     const isMobileProject = testInfo.project.name.includes("mobile");
 
-    // 1. Unauthenticated /admin/costumes redirects to /admin/login
     await page.goto("/admin/costumes");
     await expect(page).toHaveURL(/\/admin\/login$/);
     await page.goto("/admin/costumes/new");
     await expect(page).toHaveURL(/\/admin\/login$/);
 
-    // 2. Admin login & navigate to /admin/costumes
     await page.getByLabel("管理员账号").fill(ADMIN_USER);
     await page.getByLabel("密码").fill(INITIAL_PASSWORD);
     await page.getByTestId("login-submit").click();
@@ -88,7 +86,6 @@ test.describe("Slice 2 Costume admin CRUD & 100-costume Lookbook E2E", () => {
     await expect(page.getByTestId("admin-costumes-empty")).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
-    // 3. Create a draft costume (furina-fontaine-m)
     await page.getByTestId("admin-new-costume-link").click();
     await expect(page).toHaveURL(/\/admin\/costumes\/new$/);
 
@@ -109,7 +106,6 @@ test.describe("Slice 2 Costume admin CRUD & 100-costume Lookbook E2E", () => {
     await expect(page.getByTestId("admin-costume-item-furina-fontaine-m")).toBeVisible();
     await expect(page.getByTestId("admin-costume-status-furina-fontaine-m")).toHaveText("草稿");
 
-    // Create a second published costume (firefly-penacony-s) and verify live slug conflict check
     await page.getByTestId("admin-new-costume-link").click();
     await page.getByLabel(/服装标题/).fill("流萤 匹诺康尼常服");
     await page.getByLabel(/角色名/).fill("流萤");
@@ -131,7 +127,6 @@ test.describe("Slice 2 Costume admin CRUD & 100-costume Lookbook E2E", () => {
     await expect(page).toHaveURL(/\/admin\/costumes$/);
     await expect(page.getByTestId("admin-costume-item-firefly-penacony-s")).toBeVisible();
 
-    // 4. Anonymous browser verifies draft costume is completely hidden on / and returns real 404 on /costumes/[slug]
     const anonContext = await browser.newContext({
       viewport: page.viewportSize() ?? { width: 390, height: 844 },
       baseURL,
@@ -164,7 +159,6 @@ test.describe("Slice 2 Costume admin CRUD & 100-costume Lookbook E2E", () => {
       await expect(anonPage.getByTestId("costume-not-found")).toBeVisible();
       expect(await anonPage.content()).not.toContain("草稿初版说明");
 
-      // 5. Admin publishes furina-fontaine-m with updated price & multiline notes, then hard reloads
       await page.getByTestId("edit-costume-furina-fontaine-m").click();
       await expect(page).toHaveURL(/\/admin\/costumes\/\d+$/);
       await page.getByLabel(/基础租金/).fill("145");
@@ -191,7 +185,6 @@ test.describe("Slice 2 Costume admin CRUD & 100-costume Lookbook E2E", () => {
         });
       }
 
-      // 6. Anonymous Lookbook: keyword + IP + size filtering, URL sync across reload, stale IP fallback, empty reset, detail & contact copy
       await anonPage.goto("/");
       await expect(anonPage.getByTestId("costume-card-furina-fontaine-m")).toBeVisible();
       await expect(anonPage.getByTestId("costume-card-firefly-penacony-s")).toBeVisible();
@@ -221,12 +214,10 @@ test.describe("Slice 2 Costume admin CRUD & 100-costume Lookbook E2E", () => {
       await anonPage.getByTestId("lookbook-size-filter").selectOption("M码");
       await expect(anonPage).toHaveURL(/[?&]size=/);
 
-      // Hard reload preserves URL query filters
       await anonPage.reload();
       await expect(anonPage.getByTestId("costume-card-furina-fontaine-m")).toBeVisible();
       await expect(anonPage.getByTestId("costume-card-firefly-penacony-s")).toHaveCount(0);
 
-      // Empty search state + reset recovers full list
       await anonPage.getByTestId("lookbook-search-input").fill("不存在的角色XYZ999");
       await anonPage.getByTestId("lookbook-search-submit").click();
       await expect(anonPage.getByTestId("wardrobe-empty-search")).toBeVisible();
@@ -234,7 +225,6 @@ test.describe("Slice 2 Costume admin CRUD & 100-costume Lookbook E2E", () => {
       await expect(anonPage.getByTestId("costume-card-furina-fontaine-m")).toBeVisible();
       await expect(anonPage.getByTestId("costume-card-firefly-penacony-s")).toBeVisible();
 
-      // Open detail page -> verify prices, multiline notes, slots, and floating contact drawer copy costume name
       await anonPage.getByTestId("costume-card-furina-fontaine-m").click();
       await expect(anonPage).toHaveURL(/\/costumes\/furina-fontaine-m$/);
       await expect(anonPage.getByTestId("costume-detail-title")).toHaveText("芙宁娜 枫丹礼服全套");
@@ -260,7 +250,6 @@ test.describe("Slice 2 Costume admin CRUD & 100-costume Lookbook E2E", () => {
       await anonPage.getByTestId("copy-costume-button").click();
       await expect(anonPage.getByTestId("copy-feedback-costume")).toBeVisible();
 
-      // 7. Admin deletes furina-fontaine-m via in-app confirmation modal (cancel keeps, confirm deletes)
       await page.getByTestId("delete-costume-furina-fontaine-m").click();
       await expect(page.getByTestId("delete-costume-modal")).toBeVisible();
       await expect(page.getByTestId("delete-costume-modal-name")).toHaveText("芙宁娜 枫丹礼服全套");
@@ -275,7 +264,6 @@ test.describe("Slice 2 Costume admin CRUD & 100-costume Lookbook E2E", () => {
       await expect(page.getByTestId("delete-costume-modal")).toHaveCount(0);
       await expect(page.getByTestId("admin-costume-item-furina-fontaine-m")).toHaveCount(0);
 
-      // Hard reload confirms permanent deletion on both admin & public surfaces
       await page.reload();
       await expect(page.getByTestId("admin-costume-item-furina-fontaine-m")).toHaveCount(0);
 

@@ -202,7 +202,6 @@ describe("HTTP API Route Boundaries seam (real PostgreSQL + real local storage)"
     expect(mediaRes.status).toBe(200);
     expect(mediaRes.headers.get("content-type")).toBe("image/webp");
 
-    // Directory and overlong keys must return 404, never 500
     const dirRes = await getMediaRoute(new NextRequest("http://127.0.0.1/api/media/profile"), {
       params: Promise.resolve({ key: ["profile"] }),
     });
@@ -214,7 +213,6 @@ describe("HTTP API Route Boundaries seam (real PostgreSQL + real local storage)"
     );
     expect(longRes.status).toBe(404);
 
-    // Public profile exposes sanitized projection only
     const publicRes = await getPublicProfileRoute();
     expect(publicRes.status).toBe(200);
     const publicJson = (await publicRes.json()) as Record<string, unknown>;
@@ -222,7 +220,6 @@ describe("HTTP API Route Boundaries seam (real PostgreSQL + real local storage)"
     expect(publicJson.defaultWatermarkText).toBeUndefined();
     expect(publicJson.avatarObjectKey).toBeUndefined();
 
-    // Password change rotates token and revokes token1 immediately
     const pwRes = await passwordRoute(
       new NextRequest("http://127.0.0.1/api/admin/auth/password", {
         method: "POST",

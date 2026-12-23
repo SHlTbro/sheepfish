@@ -61,7 +61,6 @@ test.describe("Slice 5 end-to-end real-browser probe (Rules & Packing)", () => {
 
     const isMobileProject = testInfo.project.name.includes("mobile");
 
-    // 1. Anonymous user navigates from / to /rules and /packing and sees default templates without overflow
     await page.goto("/");
     await page.getByRole("link", { name: "租衣规则" }).click();
     await expect(page).toHaveURL(/\/rules$/);
@@ -86,13 +85,11 @@ test.describe("Slice 5 end-to-end real-browser probe (Rules & Packing)", () => {
     );
     expect(packingOverflow).toBe(true);
 
-    // Unauthenticated access to /admin/rules and /admin/packing redirects to login
     await page.goto("/admin/rules");
     await expect(page).toHaveURL(/\/admin\/login$/);
     await page.goto("/admin/packing");
     await expect(page).toHaveURL(/\/admin\/login$/);
 
-    // 2. Admin login -> /admin/rules: edit first rule and create one disabled rule
     await page.getByLabel("管理员账号").fill(ADMIN_USER);
     await page.getByLabel("密码").fill(ADMIN_PASSWORD);
     await page.getByTestId("login-submit").click();
@@ -115,12 +112,10 @@ test.describe("Slice 5 end-to-end real-browser probe (Rules & Packing)", () => {
     await page.getByTestId("save-rule-button").click();
     await expect(page.getByTestId("rules-status-banner")).toContainText("仅内部可见草稿规则");
 
-    // Hard reload /admin/rules to confirm persistence
     await page.reload();
     await expect(page.getByTestId("admin-rules-list")).toContainText("升级版一客一洗卫生承诺");
     await expect(page.getByTestId("admin-rules-list")).toContainText("仅内部可见草稿规则");
 
-    // 3. Admin navigates to /admin/packing -> creates a step with real PNG photo and Douyin external video link
     await page.getByRole("link", { name: "返还打包" }).first().click();
     await expect(page).toHaveURL(/\/admin\/packing$/);
 
@@ -171,7 +166,6 @@ test.describe("Slice 5 end-to-end real-browser probe (Rules & Packing)", () => {
     await page.getByTestId("save-packing-button").click();
     await expect(page.getByTestId("packing-status-banner")).toContainText(newStepTitle);
 
-    // Hard reload /admin/packing to prove DB + WebP image persistence
     await page.reload();
     const createdCard = page
       .locator('[data-testid^="admin-packing-card-"]')
@@ -190,7 +184,6 @@ test.describe("Slice 5 end-to-end real-browser probe (Rules & Packing)", () => {
       });
     }
 
-    // 4. Fresh anonymous browser context checks /rules & /packing
     const anonContext = await browser.newContext({
       viewport: page.viewportSize() ?? { width: 390, height: 844 },
       baseURL,
@@ -230,7 +223,6 @@ test.describe("Slice 5 end-to-end real-browser probe (Rules & Packing)", () => {
         .filter({ hasText: newStepTitle });
       await expect(publicStepCard).toBeVisible();
 
-      // Photo loads cleanly & opens lightbox with Prev/Next strictly within viewport bounds
       const publicPhotoImg = publicStepCard.getByTestId("packing-step-photo-img").first();
       const publicPhotoLoaded = await publicPhotoImg.evaluate(
         (el: HTMLImageElement) => el.complete && el.naturalWidth > 0
@@ -267,7 +259,6 @@ test.describe("Slice 5 end-to-end real-browser probe (Rules & Packing)", () => {
       await anonPage.getByTestId("lightbox-close-button").click();
       await expect(anonPage.getByTestId("packing-photo-lightbox")).toHaveCount(0);
 
-      // Interactive pre-return self-check checklist toggle
       const checklistItem = anonPage
         .locator('[data-testid^="selfcheck-item-"]')
         .filter({ hasText: "确认裙撑已按 8 字折叠装袋无弯折" });
@@ -276,7 +267,6 @@ test.describe("Slice 5 end-to-end real-browser probe (Rules & Packing)", () => {
       await expect(checklistItem).toHaveAttribute("aria-checked", "true");
       await expect(anonPage.getByTestId("packing-selfcheck-progress")).toContainText("1/6");
 
-      // External Douyin video link attributes + cover image + copy token feedback
       const videoCard = publicStepCard.getByTestId("packing-video-card");
       const coverLoaded = await videoCard
         .locator("img")
@@ -294,7 +284,6 @@ test.describe("Slice 5 end-to-end real-browser probe (Rules & Packing)", () => {
       await publicStepCard.getByTestId("copy-video-token-btn").click();
       await expect(publicStepCard.getByTestId("copy-video-token-feedback")).toBeVisible();
 
-      // Public API sanitization check
       const publicPackingApi = await anonPage.request.get("/api/public/packing");
       expect(publicPackingApi.status()).toBe(200);
       const publicPackingText = await publicPackingApi.text();
@@ -312,7 +301,6 @@ test.describe("Slice 5 end-to-end real-browser probe (Rules & Packing)", () => {
         });
       }
 
-      // 5. Admin deletes the newly added step via in-app confirm modal (cancel keeps, confirm deletes)
       await createdCard.locator('[data-testid^="delete-packing-"]').click();
       await expect(page.getByTestId("confirm-modal")).toBeVisible();
       await expect(page.getByTestId("confirm-modal-item-title")).toHaveText(newStepTitle);
@@ -326,7 +314,6 @@ test.describe("Slice 5 end-to-end real-browser probe (Rules & Packing)", () => {
       await expect(page.getByTestId("confirm-modal")).toHaveCount(0);
       await expect(createdCard).toHaveCount(0);
 
-      // Verify 80-char unbroken rule title does not overflow status banner on mobile 390x844
       await page.getByRole("link", { name: "租衣规则" }).first().click();
       await expect(page).toHaveURL(/\/admin\/rules$/);
       const longTitle = "A".repeat(80);
@@ -339,7 +326,6 @@ test.describe("Slice 5 end-to-end real-browser probe (Rules & Packing)", () => {
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)
       ).toBe(true);
 
-      // 6. Anonymous reload confirms deleted step is removed
       await anonPage.reload();
       await expect(anonPage.locator("body")).not.toContainText(newStepTitle);
       await expect(anonPage.getByTestId("public-packing-step")).toHaveCount(5);
