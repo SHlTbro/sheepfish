@@ -327,3 +327,300 @@ describe("Costume domain service seam (real PostgreSQL)", () => {
     expect(wildcardSearch.items[0]?.slug).toBe("costume-015");
   });
 });
+
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { NextRequest } from "next/server";
+import { getRuntime, resetRuntimeForTests } from "@/lib/runtime";
+import { POST as loginRoute } from "@/app/api/admin/auth/login/route";
+import {
+  GET as listAdminCostumesRoute,
+  POST as createAdminCostumeRoute,
+} from "@/app/api/admin/costumes/route";
+import {
+  DELETE as deleteAdminCostumeRoute,
+  GET as getAdminCostumeRoute,
+  PUT as updateAdminCostumeRoute,
+} from "@/app/api/admin/costumes/[id]/route";
+import { GET as listPublicCostumesRoute } from "@/app/api/public/costumes/route";
+import { GET as getPublicCostumeRoute } from "@/app/api/public/costumes/[slug]/route";
+import { TEST_DATABASE_URL, truncateAllTables } from "./helpers/test-env";
+
+function extractCookieToken(res: Response, name = "sheepfish_admin_session"): string | null {
+  const header = res.headers.get("set-cookie");
+  if (!header) return null;
+  const match = header.match(new RegExp(`${name}=([^;]+)`));
+  return match?.[1] ?? null;
+}
+
+describe("Costume HTTP API Route Boundaries seam (real PostgreSQL)", () => {
+  let tempStorageDir: string;
+  const savedEnv: Record<string, string | undefined> = {};
+
+  beforeAll(async () => {
+    for (const key of [
+      "DATABASE_URL",
+      "STORAGE_DRIVER",
+      "LOCAL_STORAGE_DIR",
+      "ADMIN_BOOTSTRAP_USERNAME",
+      "ADMIN_BOOTSTRAP_PASSWORD",
+      "COOKIE_SECURE",
+    ]) {
+      savedEnv[key] = process.env[key];
+    }
+
+    tempStorageDir = await fs.mkdtemp(path.join(os.tmpdir(), "sheepfish-costume-api-"));
+    process.env.DATABASE_URL = TEST_DATABASE_URL;
+    process.env.STORAGE_DRIVER = "local";
+    process.env.LOCAL_STORAGE_DIR = tempStorageDir;
+    process.env.ADMIN_BOOTSTRAP_USERNAME = "admin";
+    process.env.ADMIN_BOOTSTRAP_PASSWORD = "bootstrap-password-123";
+    process.env.COOKIE_SECURE = "auto";
+    await resetRuntimeForTests();
+    await getRuntime();
+  });
+
+  beforeEach(async () => {
+    const rt = await getRuntime();
+    await truncateAllTables(rt.db);
+    await resetRuntimeForTests();
+    await getRuntime();
+  });
+
+  afterAll(async () => {
+    await resetRuntimeForTests();
+    await fs.rm(tempStorageDir, { recursive: true, force: true });
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  });
+
+  async function loginAdmin(): Promise<string> {
+    const res = await loginRoute(
+      new NextRequest("http://127.0.0.1/api/admin/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username: "admin", password: "bootstrap-password-123" }),
+      })
+    );
+    expect(res.status).toBe(200);
+    const token = extractCookieToken(res);
+    expect(token).toBeTruthy();
+    return token!;
+  }
+
+  it("rejects all unauthenticated admin costume endpoints with 401", async () => {
+    expect(
+      (await listAdminCostumesRoute(new NextRequest("http://127.0.0.1/api/admin/costumes"))).status
+    ).toBe(401);
+    expect(
+      (
+        await createAdminCostumeRoute(
+          new NextRequest("http://127.0.0.1/api/admin/costumes", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ slug: "unauth-test" }),
+          })
+        )
+      ).status
+    ).toBe(401);
+    expect(
+      (
+        await getAdminCostumeRoute(new NextRequest("http://127.0.0.1/api/admin/costumes/1"), {
+          params: Promise.resolve({ id: "1" }),
+        })
+      ).status
+    ).toBe(401);
+    expect(
+      (
+        await updateAdminCostumeRoute(
+          new NextRequest("http://127.0.0.1/api/admin/costumes/1", {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ slug: "unauth-test" }),
+          }),
+          { params: Promise.resolve({ id: "1" }) }
+        )
+      ).status
+    ).toBe(401);
+    expect(
+      (
+        await deleteAdminCostumeRoute(
+          new NextRequest("http://127.0.0.1/api/admin/costumes/1", { method: "DELETE" }),
+          { params: Promise.resolve({ id: "1" }) }
+        )
+      ).status
+    ).toBe(401);
+  });
+
+  it("handles admin CRUD status codes (201/400/409/404/200) and strict public API visibility", async () => {
+    const token = await loginAdmin();
+    const authHeaders = {
+      "content-type": "application/json",
+      cookie: `sheepfish_admin_session=${token}`,
+    };
+
+    const badRes = await createAdminCostumeRoute(
+      new NextRequest("http://127.0.0.1/api/admin/costumes", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          slug: "INVALID SLUG",
+          title: "",
+          characterName: "",
+          ipSeries: "原神",
+          sizeLabel: "M码",
+          baseRentPrice: -5,
+          depositAmount: 50,
+          securityDepositAmount: 200,
+        }),
+      })
+    );
+    expect(badRes.status).toBe(400);
+    const badJson = (await badRes.json()) as { issues?: Record<string, string> };
+    expect(badJson.issues?.slug).toBeTruthy();
+    expect(badJson.issues?.baseRentPrice).toBeTruthy();
+
+    const createDraftRes = await createAdminCostumeRoute(
+      new NextRequest("http://127.0.0.1/api/admin/costumes", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          slug: "nahida-sumeru-s",
+          title: "纳西妲 须弥草神全套",
+          characterName: "纳西妲",
+          ipSeries: "原神",
+          sizeLabel: "S码",
+          baseRentPrice: 115,
+          depositAmount: 40,
+          securityDepositAmount: 260,
+          descriptionNotes: "第一行：身高 150-160cm\n第二行：含披风与发饰",
+          publishStatus: "draft",
+          sortOrder: 2,
+        }),
+      })
+    );
+    expect(createDraftRes.status).toBe(201);
+    const createdJson = (await createDraftRes.json()) as { costume: { id: number; slug: string } };
+    const costumeId = createdJson.costume.id;
+
+    const dupRes = await createAdminCostumeRoute(
+      new NextRequest("http://127.0.0.1/api/admin/costumes", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          slug: "nahida-sumeru-s",
+          title: "重复测试",
+          characterName: "纳西妲",
+          ipSeries: "原神",
+          sizeLabel: "S码",
+          baseRentPrice: 115,
+          depositAmount: 40,
+          securityDepositAmount: 260,
+        }),
+      })
+    );
+    expect(dupRes.status).toBe(409);
+    const dupJson = (await dupRes.json()) as { code?: string; issues?: Record<string, string> };
+    expect(dupJson.code).toBe("SLUG_CONFLICT");
+    expect(dupJson.issues?.slug).toBeTruthy();
+
+    expect(
+      (
+        await getPublicCostumeRoute(
+          new NextRequest("http://127.0.0.1/api/public/costumes/nahida-sumeru-s"),
+          { params: Promise.resolve({ slug: "nahida-sumeru-s" }) }
+        )
+      ).status
+    ).toBe(404);
+
+    const publicEmptyRes = await listPublicCostumesRoute(
+      new NextRequest("http://127.0.0.1/api/public/costumes")
+    );
+    expect(publicEmptyRes.status).toBe(200);
+    const publicEmptyJson = (await publicEmptyRes.json()) as {
+      total: number;
+      items: unknown[];
+      filterOptions: { ipSeriesList: string[]; sizeLabels: string[] };
+    };
+    expect(publicEmptyJson.total).toBe(0);
+    expect(publicEmptyJson.filterOptions).toEqual({ ipSeriesList: [], sizeLabels: [] });
+
+    const publishRes = await updateAdminCostumeRoute(
+      new NextRequest(`http://127.0.0.1/api/admin/costumes/${costumeId}`, {
+        method: "PUT",
+        headers: authHeaders,
+        body: JSON.stringify({
+          slug: "nahida-sumeru-s",
+          title: "纳西妲 须弥草神全套",
+          characterName: "纳西妲",
+          ipSeries: "原神",
+          sizeLabel: "S码",
+          baseRentPrice: 128,
+          depositAmount: 45,
+          securityDepositAmount: 280,
+          descriptionNotes: "第一行：身高 150-160cm\n第二行：含披风与发饰",
+          publishStatus: "published",
+          sortOrder: 1,
+        }),
+      }),
+      { params: Promise.resolve({ id: String(costumeId) }) }
+    );
+    expect(publishRes.status).toBe(200);
+
+    const publicDetailRes = await getPublicCostumeRoute(
+      new NextRequest("http://127.0.0.1/api/public/costumes/nahida-sumeru-s"),
+      { params: Promise.resolve({ slug: "nahida-sumeru-s" }) }
+    );
+    expect(publicDetailRes.status).toBe(200);
+    const detailJson = (await publicDetailRes.json()) as { costume: Record<string, unknown> };
+    expect(detailJson.costume.baseRentPrice).toBe(128);
+    expect(detailJson.costume.publishStatus).toBeUndefined();
+    expect(detailJson.costume.id).toBeUndefined();
+
+    const publicFilteredRes = await listPublicCostumesRoute(
+      new NextRequest("http://127.0.0.1/api/public/costumes?q=纳西妲&ip=原神&size=S码&page=1")
+    );
+    expect(publicFilteredRes.status).toBe(200);
+    const publicFilteredJson = (await publicFilteredRes.json()) as {
+      total: number;
+      items: Array<{ slug: string }>;
+    };
+    expect(publicFilteredJson.total).toBe(1);
+    expect(publicFilteredJson.items[0]?.slug).toBe("nahida-sumeru-s");
+
+    expect(
+      (
+        await getAdminCostumeRoute(
+          new NextRequest("http://127.0.0.1/api/admin/costumes/99999999999999", {
+            headers: { cookie: `sheepfish_admin_session=${token}` },
+          }),
+          { params: Promise.resolve({ id: "99999999999999" }) }
+        )
+      ).status
+    ).toBe(404);
+
+    const deleteRes = await deleteAdminCostumeRoute(
+      new NextRequest(`http://127.0.0.1/api/admin/costumes/${costumeId}`, {
+        method: "DELETE",
+        headers: { cookie: `sheepfish_admin_session=${token}` },
+      }),
+      { params: Promise.resolve({ id: String(costumeId) }) }
+    );
+    expect(deleteRes.status).toBe(200);
+
+    expect(
+      (
+        await getPublicCostumeRoute(
+          new NextRequest("http://127.0.0.1/api/public/costumes/nahida-sumeru-s"),
+          { params: Promise.resolve({ slug: "nahida-sumeru-s" }) }
+        )
+      ).status
+    ).toBe(404);
+  });
+});
