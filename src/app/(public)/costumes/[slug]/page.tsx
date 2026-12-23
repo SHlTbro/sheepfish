@@ -75,14 +75,14 @@ export default async function PublicCostumeDetailPage(props: {
             <div className="flex flex-wrap items-center gap-2">
               <span
                 data-testid="costume-detail-ip"
-                className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-semibold text-[var(--accent-strong)]"
+                className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-semibold text-[var(--accent-strong)]"
               >
-                <Sparkles className="h-3 w-3" aria-hidden="true" />
-                <span>{costume.ipSeries}</span>
+                <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 break-all sm:break-words">{costume.ipSeries}</span>
               </span>
               <span
                 data-testid="costume-detail-size"
-                className="rounded-full bg-[var(--ink)] px-3 py-1 text-xs font-semibold text-white"
+                className="max-w-full break-all rounded-full bg-[var(--ink)] px-3 py-1 text-xs font-semibold text-white sm:break-words"
               >
                 {costume.sizeLabel}
               </span>
@@ -90,42 +90,42 @@ export default async function PublicCostumeDetailPage(props: {
 
             <h1
               data-testid="costume-detail-title"
-              className="mt-3 break-words text-xl font-bold tracking-tight text-[var(--ink)] sm:text-2xl"
+              className="mt-3 break-all text-xl font-bold tracking-tight text-[var(--ink)] sm:break-words sm:text-2xl"
             >
               {costume.title}
             </h1>
             <p
               data-testid="costume-detail-character"
-              className="mt-1 text-sm font-medium text-[var(--muted)]"
+              className="mt-1 break-all text-sm font-medium text-[var(--muted)] sm:break-words"
             >
               角色：{costume.characterName}
             </p>
 
-            <div className="mt-5 grid grid-cols-3 gap-2.5 sm:gap-3">
+            <div className="mt-5 grid grid-cols-3 gap-2 sm:gap-3">
               <div
                 data-testid="costume-price-rent"
-                className="rounded-2xl border border-[#f5d2df] bg-[var(--accent-soft)]/70 p-3 text-center"
+                className="min-w-0 rounded-2xl border border-[#f5d2df] bg-[var(--accent-soft)]/70 p-2.5 text-center sm:p-3"
               >
                 <p className="text-[11px] font-medium text-[#7c2648]">基础租金</p>
-                <p className="mt-1 text-lg font-bold text-[var(--accent-strong)] sm:text-xl">
+                <p className="mt-1 break-all text-base font-bold text-[var(--accent-strong)] sm:text-xl">
                   ¥{costume.baseRentPrice}
                 </p>
               </div>
               <div
                 data-testid="costume-price-deposit"
-                className="rounded-2xl border border-[var(--border)] bg-[var(--canvas)] p-3 text-center"
+                className="min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--canvas)] p-2.5 text-center sm:p-3"
               >
                 <p className="text-[11px] font-medium text-[var(--muted)]">定金锁档</p>
-                <p className="mt-1 text-lg font-bold text-[var(--ink)] sm:text-xl">
+                <p className="mt-1 break-all text-base font-bold text-[var(--ink)] sm:text-xl">
                   ¥{costume.depositAmount}
                 </p>
               </div>
               <div
                 data-testid="costume-price-security"
-                className="rounded-2xl border border-[var(--border)] bg-[var(--canvas)] p-3 text-center"
+                className="min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--canvas)] p-2.5 text-center sm:p-3"
               >
                 <p className="text-[11px] font-medium text-[var(--muted)]">押金（验收退）</p>
-                <p className="mt-1 text-lg font-bold text-[var(--ink)] sm:text-xl">
+                <p className="mt-1 break-all text-base font-bold text-[var(--ink)] sm:text-xl">
                   ¥{costume.securityDepositAmount}
                 </p>
               </div>

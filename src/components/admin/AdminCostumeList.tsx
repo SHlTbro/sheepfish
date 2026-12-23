@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -39,6 +39,10 @@ export function AdminCostumeList({ initialCostumes }: AdminCostumeListProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<SerializableAdminCostume | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCostumes(initialCostumes);
+  }, [initialCostumes]);
 
   const counts = useMemo(() => {
     const result = { all: costumes.length, draft: 0, published: 0, archived: 0 };

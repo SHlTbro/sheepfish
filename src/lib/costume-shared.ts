@@ -2,6 +2,7 @@ import { z } from "zod";
 import { COSTUME_PUBLISH_STATUSES, type CostumePublishStatus } from "@/db/schema";
 
 export const COSTUME_SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_PG_INT32 = 2_147_483_647;
 
 export const COSTUME_PUBLISH_STATUS_META: Record<
   CostumePublishStatus,
@@ -21,32 +22,48 @@ export const COSTUME_PUBLISH_STATUS_META: Record<
   },
 };
 
+function toAsciiSlugPart(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 export function suggestCostumeSlug(params: {
   title?: string;
   characterName?: string;
   sizeLabel?: string;
 }): string {
-  const combined = [params.characterName, params.title, params.sizeLabel]
+  const identityCombined = [params.characterName, params.title]
     .filter((part): part is string => Boolean(part && part.trim()))
     .join(" ");
+  const sizeAscii = params.sizeLabel ? toAsciiSlugPart(params.sizeLabel).slice(0, 12) : "";
+  const identityAscii = toAsciiSlugPart(identityCombined).slice(0, 48);
 
-  const ascii = combined
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 64);
-
-  if (ascii.length > 0 && COSTUME_SLUG_REGEX.test(ascii)) {
-    return ascii;
+  if (identityAscii.length >= 2 && COSTUME_SLUG_REGEX.test(identityAscii)) {
+    const withSize =
+      sizeAscii && !identityAscii.endsWith(`-${sizeAscii}`) && identityAscii !== sizeAscii
+        ? `${identityAscii}-${sizeAscii}`
+        : identityAscii;
+    const trimmed = withSize.slice(0, 64).replace(/-+$/g, "");
+    if (COSTUME_SLUG_REGEX.test(trimmed)) {
+      return trimmed;
+    }
   }
 
-  let hash = 0;
-  for (let i = 0; i < combined.length; i += 1) {
-    hash = (hash * 31 + combined.charCodeAt(i)) >>> 0;
+  const hashSource = [identityCombined, params.sizeLabel ?? ""].join("|").trim();
+  let hash = 2166136261;
+  for (let i = 0; i < hashSource.length; i += 1) {
+    hash ^= hashSource.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
   }
-  const suffix = hash > 0 ? hash.toString(36) : Date.now().toString(36).slice(-6);
-  return `costume-${suffix}`;
+  const suffix = hashSource.length > 0 ? hash.toString(36) : Date.now().toString(36).slice(-6);
+  return sizeAscii ? `costume-${suffix}-${sizeAscii}` : `costume-${suffix}`;
+}
+
+export function isValidInt32Id(id: number): boolean {
+  return Number.isSafeInteger(id) && id > 0 && id <= MAX_PG_INT32;
 }
 
 export function parsePositiveIntId(raw: string): number | null {
@@ -54,10 +71,7 @@ export function parsePositiveIntId(raw: string): number | null {
     return null;
   }
   const parsed = Number(raw);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > 2_147_483_647) {
-    return null;
-  }
-  return parsed;
+  return isValidInt32Id(parsed) ? parsed : null;
 }
 
 export const serializableAdminCostumeSchema = z.object({
@@ -88,5 +102,12 @@ export const adminCostumeMutationResponseSchema = z.object({
 
 export const adminCostumeDeleteResponseSchema = z.object({
   ok: z.boolean().optional(),
+  error: z.string().optional(),
+});
+
+export const slugCheckResponseSchema = z.object({
+  available: z.boolean(),
+  normalizedSlug: z.string(),
+  reason: z.enum(["AVAILABLE", "CONFLICT", "INVALID_FORMAT"]).optional(),
   error: z.string().optional(),
 });

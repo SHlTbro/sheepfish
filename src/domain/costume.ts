@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, ne, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "@/db";
 import {
@@ -7,7 +7,7 @@ import {
   type CostumePublishStatus,
   type CostumeRow,
 } from "@/db/schema";
-import { COSTUME_SLUG_REGEX } from "@/lib/costume-shared";
+import { COSTUME_SLUG_REGEX, isValidInt32Id } from "@/lib/costume-shared";
 import { extractZodFieldIssues, noNulString } from "@/lib/validation";
 
 export const DEFAULT_PUBLIC_PAGE_SIZE = 12;
@@ -125,11 +125,20 @@ export interface AdminCostumeListResult {
   };
 }
 
-export type CostumeMutationResult =
+export type CreateCostumeResult =
   | { ok: true; costume: AdminCostume }
   | { ok: false; code: "VALIDATION_ERROR"; issues: Record<string, string> }
-  | { ok: false; code: "SLUG_CONFLICT" }
+  | { ok: false; code: "SLUG_CONFLICT" };
+
+export type CostumeMutationResult =
+  | CreateCostumeResult
   | { ok: false; code: "NOT_FOUND" };
+
+export type SlugAvailabilityResult = {
+  available: boolean;
+  normalizedSlug: string;
+  reason: "AVAILABLE" | "CONFLICT" | "INVALID_FORMAT";
+};
 
 export type DeleteCostumeResult =
   | { ok: true }
@@ -355,11 +364,55 @@ export async function listAdminCostumes(params: {
   return { items: rows, counts };
 }
 
+export async function checkCostumeSlugAvailability(params: {
+  db: Database;
+  slug: string;
+  excludeId?: number;
+}): Promise<SlugAvailabilityResult> {
+  const normalizedSlug = sanitizeFilterText(params.slug).toLowerCase();
+  if (
+    !normalizedSlug ||
+    normalizedSlug.length > 80 ||
+    !COSTUME_SLUG_REGEX.test(normalizedSlug)
+  ) {
+    return {
+      available: false,
+      normalizedSlug,
+      reason: "INVALID_FORMAT",
+    };
+  }
+
+  const whereClause =
+    params.excludeId !== undefined && isValidInt32Id(params.excludeId)
+      ? and(eq(costumes.slug, normalizedSlug), ne(costumes.id, params.excludeId))
+      : eq(costumes.slug, normalizedSlug);
+
+  const existing = await params.db
+    .select({ id: costumes.id })
+    .from(costumes)
+    .where(whereClause)
+    .limit(1);
+
+  if (existing[0]) {
+    return {
+      available: false,
+      normalizedSlug,
+      reason: "CONFLICT",
+    };
+  }
+
+  return {
+    available: true,
+    normalizedSlug,
+    reason: "AVAILABLE",
+  };
+}
+
 export async function getAdminCostumeById(params: {
   db: Database;
   id: number;
 }): Promise<AdminCostume | null> {
-  if (!Number.isSafeInteger(params.id) || params.id <= 0 || params.id > 2_147_483_647) {
+  if (!isValidInt32Id(params.id)) {
     return null;
   }
 
@@ -375,7 +428,7 @@ export async function getAdminCostumeById(params: {
 export async function createCostume(params: {
   db: Database;
   input: unknown;
-}): Promise<CostumeMutationResult> {
+}): Promise<CreateCostumeResult> {
   const parsed = costumeInputSchema.safeParse(params.input);
   if (!parsed.success) {
     return {
@@ -421,7 +474,7 @@ export async function updateCostume(params: {
   id: number;
   input: unknown;
 }): Promise<CostumeMutationResult> {
-  if (!Number.isSafeInteger(params.id) || params.id <= 0 || params.id > 2_147_483_647) {
+  if (!isValidInt32Id(params.id)) {
     return { ok: false, code: "NOT_FOUND" };
   }
 
@@ -471,7 +524,7 @@ export async function deleteCostume(params: {
   db: Database;
   id: number;
 }): Promise<DeleteCostumeResult> {
-  if (!Number.isSafeInteger(params.id) || params.id <= 0 || params.id > 2_147_483_647) {
+  if (!isValidInt32Id(params.id)) {
     return { ok: false, code: "NOT_FOUND" };
   }
 

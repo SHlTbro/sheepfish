@@ -215,7 +215,7 @@ export function ContactDrawer({ profile }: ContactDrawerProps) {
                     <p
                       role="status"
                       data-testid="copy-feedback-costume"
-                      className="mt-2 text-xs font-medium text-emerald-700"
+                      className="mt-2 break-all text-xs font-medium text-emerald-700 sm:break-words"
                     >
                       {isCostumeCopied
                         ? `已复制「${activeCostume.title}」咨询话术，私聊直接粘贴即可`

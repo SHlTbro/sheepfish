@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -19,6 +19,7 @@ import {
   adminCostumeMutationResponseSchema,
   COSTUME_PUBLISH_STATUS_META,
   COSTUME_SLUG_REGEX,
+  slugCheckResponseSchema,
   suggestCostumeSlug,
   type SerializableAdminCostume,
 } from "@/lib/costume-shared";
@@ -47,6 +48,13 @@ type SubmitStatus =
   | { kind: "saving" }
   | { kind: "error"; message: string; issues: Record<string, string> }
   | { kind: "success"; message: string };
+
+type SlugCheckStatus =
+  | { kind: "idle" }
+  | { kind: "checking"; slug: string }
+  | { kind: "available"; slug: string }
+  | { kind: "conflict"; slug: string }
+  | { kind: "invalid"; slug: string };
 
 function parseStrictIntField(raw: string): number | null {
   const trimmed = raw.trim();
@@ -148,6 +156,7 @@ function validateClientForm(form: FormState): {
 export function AdminCostumeForm(props: AdminCostumeFormProps) {
   const router = useRouter();
   const initial = props.mode === "edit" ? props.initialCostume : null;
+  const editCostumeId = props.mode === "edit" ? props.initialCostume.id : undefined;
 
   const [form, setForm] = useState<FormState>({
     title: initial?.title ?? "",
@@ -163,10 +172,105 @@ export function AdminCostumeForm(props: AdminCostumeFormProps) {
     sortOrder: initial ? String(initial.sortOrder) : "0",
   });
   const [slugTouched, setSlugTouched] = useState(props.mode === "edit");
+  const [savedSlug, setSavedSlug] = useState(initial?.slug ?? "");
+  const [slugCheck, setSlugCheck] = useState<SlugCheckStatus>({ kind: "idle" });
   const [status, setStatus] = useState<SubmitStatus>({ kind: "idle" });
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const slugCheckAbortRef = useRef<AbortController | null>(null);
 
   const fieldIssues = status.kind === "error" ? status.issues : {};
+
+  const runSlugCheck = useCallback(
+    async (rawSlug: string) => {
+      const normalized = rawSlug.trim().toLowerCase();
+      slugCheckAbortRef.current?.abort();
+      slugCheckAbortRef.current = null;
+
+      if (!normalized) {
+        setSlugCheck({ kind: "idle" });
+        return;
+      }
+
+      if (editCostumeId !== undefined && normalized === savedSlug) {
+        setSlugCheck({ kind: "idle" });
+        return;
+      }
+
+      if (normalized.length > 80 || !COSTUME_SLUG_REGEX.test(normalized)) {
+        setSlugCheck({ kind: "invalid", slug: normalized });
+        return;
+      }
+
+      const controller = new AbortController();
+      slugCheckAbortRef.current = controller;
+      setSlugCheck({ kind: "checking", slug: normalized });
+
+      try {
+        const search = new URLSearchParams({ slug: normalized });
+        if (editCostumeId !== undefined) {
+          search.set("excludeId", String(editCostumeId));
+        }
+        const response = await fetch(`/api/admin/costumes/check-slug?${search.toString()}`, {
+          signal: controller.signal,
+        });
+        const parsed = slugCheckResponseSchema.safeParse(
+          await response.json().catch(() => null)
+        );
+        if (controller.signal.aborted) {
+          return;
+        }
+        if (!response.ok || !parsed.success) {
+          setSlugCheck({ kind: "idle" });
+          return;
+        }
+        if (parsed.data.available) {
+          setSlugCheck({ kind: "available", slug: parsed.data.normalizedSlug });
+        } else if (parsed.data.reason === "CONFLICT") {
+          setSlugCheck({ kind: "conflict", slug: parsed.data.normalizedSlug });
+        } else {
+          setSlugCheck({ kind: "invalid", slug: parsed.data.normalizedSlug });
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setSlugCheck({ kind: "idle" });
+        }
+      }
+    },
+    [editCostumeId, savedSlug]
+  );
+
+  useEffect(() => {
+    const normalized = form.slug.trim().toLowerCase();
+    if (!normalized) {
+      slugCheckAbortRef.current?.abort();
+      setSlugCheck({ kind: "idle" });
+      return;
+    }
+    if (editCostumeId !== undefined && normalized === savedSlug) {
+      slugCheckAbortRef.current?.abort();
+      setSlugCheck({ kind: "idle" });
+      return;
+    }
+    if (normalized.length > 80 || !COSTUME_SLUG_REGEX.test(normalized)) {
+      slugCheckAbortRef.current?.abort();
+      setSlugCheck({ kind: "invalid", slug: normalized });
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void runSlugCheck(normalized);
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [editCostumeId, form.slug, runSlugCheck, savedSlug]);
+
+  useEffect(() => {
+    return () => {
+      slugCheckAbortRef.current?.abort();
+    };
+  }, []);
 
   function handleAutoGenerateSlug() {
     const generated = suggestCostumeSlug({
@@ -204,6 +308,19 @@ export function AdminCostumeForm(props: AdminCostumeFormProps) {
       return;
     }
 
+    if (
+      slugCheck.kind === "conflict" &&
+      slugCheck.slug === validated.payload.slug
+    ) {
+      const message = "该 URL 标识（slug）已被其他服装占用，请更换后再保存";
+      setStatus({
+        kind: "error",
+        message,
+        issues: { slug: "该 URL 标识（slug）已被占用，请更换" },
+      });
+      return;
+    }
+
     setStatus({ kind: "saving" });
 
     try {
@@ -229,6 +346,9 @@ export function AdminCostumeForm(props: AdminCostumeFormProps) {
           parsed.success && parsed.data.error
             ? parsed.data.error
             : "保存失败，请检查内容后重试";
+        if (response.status === 409) {
+          setSlugCheck({ kind: "conflict", slug: validated.payload.slug });
+        }
         setStatus({ kind: "error", message, issues });
         return;
       }
@@ -240,6 +360,8 @@ export function AdminCostumeForm(props: AdminCostumeFormProps) {
         return;
       }
 
+      setSavedSlug(saved.slug);
+      setSlugCheck({ kind: "idle" });
       setForm({
         title: saved.title,
         slug: saved.slug,
@@ -263,7 +385,7 @@ export function AdminCostumeForm(props: AdminCostumeFormProps) {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0 flex-1">
           <Link
             href="/admin/costumes"
             className="inline-flex min-h-9 items-center gap-1 text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
@@ -271,8 +393,10 @@ export function AdminCostumeForm(props: AdminCostumeFormProps) {
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             <span>返回服装衣橱列表</span>
           </Link>
-          <h1 className="mt-1 text-xl font-bold text-[var(--ink)]">
-            {props.mode === "create" ? "新增服装套组" : `编辑服装：${form.title || props.initialCostume.title}`}
+          <h1 className="mt-1 break-all text-xl font-bold text-[var(--ink)] sm:break-words">
+            {props.mode === "create"
+              ? "新增服装套组"
+              : `编辑服装：${form.title || props.initialCostume.title}`}
           </h1>
         </div>
 
@@ -281,7 +405,7 @@ export function AdminCostumeForm(props: AdminCostumeFormProps) {
             type="button"
             onClick={() => setShowDeleteModal(true)}
             data-testid="costume-delete-button"
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             <span>删除该套服装</span>
@@ -384,7 +508,7 @@ export function AdminCostumeForm(props: AdminCostumeFormProps) {
             ) : null}
           </div>
 
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="costume-slug" className="block text-xs font-semibold text-[var(--ink)]">
                 唯一 URL 标识（slug）*
@@ -393,7 +517,7 @@ export function AdminCostumeForm(props: AdminCostumeFormProps) {
                 type="button"
                 onClick={handleAutoGenerateSlug}
                 data-testid="auto-slug-button"
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent-strong)] hover:underline"
+                className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-[var(--accent-strong)] hover:underline"
               >
                 <Wand2 className="h-3 w-3" aria-hidden="true" />
                 <span>自动生成</span>
@@ -409,12 +533,48 @@ export function AdminCostumeForm(props: AdminCostumeFormProps) {
                 setSlugTouched(true);
                 setForm((prev) => ({ ...prev, slug: event.target.value }));
               }}
+              onBlur={(event) => {
+                void runSlugCheck(event.target.value);
+              }}
               placeholder="例如：furina-fontaine-m"
               className="mt-1.5 block min-h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--canvas)] px-3.5 font-mono text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-white"
             />
-            <p className="mt-1 text-[11px] text-[var(--muted)]">
+            <p className="mt-1 break-all text-[11px] text-[var(--muted)]">
               前台详情页链接：/costumes/{form.slug.trim().toLowerCase() || "your-slug"}
             </p>
+            {slugCheck.kind === "checking" ? (
+              <p
+                data-testid="slug-availability-status"
+                className="mt-1 text-xs font-medium text-[var(--muted)]"
+              >
+                正在校验该 URL 标识是否已被占用...
+              </p>
+            ) : null}
+            {slugCheck.kind === "available" ? (
+              <p
+                data-testid="slug-availability-status"
+                className="mt-1 text-xs font-medium text-emerald-700"
+              >
+                该 URL 标识可用
+              </p>
+            ) : null}
+            {slugCheck.kind === "conflict" ? (
+              <p
+                role="alert"
+                data-testid="slug-availability-status"
+                className="mt-1 text-xs font-medium text-rose-700"
+              >
+                该 URL 标识已被其他服装占用，请更换
+              </p>
+            ) : null}
+            {slugCheck.kind === "invalid" && !fieldIssues.slug ? (
+              <p
+                data-testid="slug-availability-status"
+                className="mt-1 text-xs font-medium text-amber-700"
+              >
+                URL 标识仅支持小写字母、数字和连字符（如 furina-fontaine）
+              </p>
+            ) : null}
             {fieldIssues.slug ? (
               <p data-testid="error-slug" className="mt-1 text-xs font-medium text-rose-700">
                 {fieldIssues.slug}

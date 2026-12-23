@@ -16,7 +16,6 @@ interface WardrobeLookbookProps {
   items: PublicCostumeSummary[];
   total: number;
   page: number;
-  pageSize: number;
   totalPages: number;
   filterOptions: PublicCostumeFilterOptions;
   activeFilters: {
@@ -59,6 +58,12 @@ export function WardrobeLookbook({
 
   const hasActiveFilters = Boolean(
     activeFilters.query || activeFilters.ipSeries || activeFilters.sizeLabel
+  );
+  const hasStaleIpFilter = Boolean(
+    activeFilters.ipSeries && !filterOptions.ipSeriesList.includes(activeFilters.ipSeries)
+  );
+  const hasStaleSizeFilter = Boolean(
+    activeFilters.sizeLabel && !filterOptions.sizeLabels.includes(activeFilters.sizeLabel)
   );
 
   function navigateWithFilters(next: {
@@ -139,6 +144,11 @@ export function WardrobeLookbook({
               className="block min-h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--canvas)] px-3 text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-white sm:text-sm"
             >
               <option value="">全部作品 / IP</option>
+              {hasStaleIpFilter ? (
+                <option value={activeFilters.ipSeries}>
+                  当前筛选：{activeFilters.ipSeries}（暂无上架）
+                </option>
+              ) : null}
               {filterOptions.ipSeriesList.map((ip) => (
                 <option key={ip} value={ip}>
                   {ip}
@@ -167,6 +177,11 @@ export function WardrobeLookbook({
               className="block min-h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--canvas)] px-3 text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-white sm:text-sm"
             >
               <option value="">全部尺码</option>
+              {hasStaleSizeFilter ? (
+                <option value={activeFilters.sizeLabel}>
+                  当前筛选：{activeFilters.sizeLabel}（暂无上架）
+                </option>
+              ) : null}
               {filterOptions.sizeLabels.map((size) => (
                 <option key={size} value={size}>
                   {size}
@@ -238,11 +253,11 @@ export function WardrobeLookbook({
                   className="group flex min-w-0 flex-col overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-xs transition hover:-translate-y-0.5 hover:border-[var(--accent)]/60 hover:shadow-md"
                 >
                   <div className="relative flex aspect-[3/4] w-full flex-col justify-between bg-gradient-to-br from-[#fff3f7] via-[#fdf9f5] to-[#f7ecf1] p-3">
-                    <div className="flex items-start justify-between gap-1.5">
-                      <span className="max-w-[70%] truncate rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink)] shadow-xs">
+                    <div className="flex min-w-0 items-start justify-between gap-1.5">
+                      <span className="min-w-0 flex-1 truncate rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink)] shadow-xs">
                         {item.ipSeries}
                       </span>
-                      <span className="shrink-0 rounded-full bg-[var(--accent)] px-2 py-0.5 text-[11px] font-semibold text-white">
+                      <span className="max-w-[44%] shrink-0 truncate rounded-full bg-[var(--accent)] px-2 py-0.5 text-[11px] font-semibold text-white">
                         {item.sizeLabel}
                       </span>
                     </div>

@@ -1,5 +1,10 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  checkCostumeSlugAvailability,
   createCostume,
   deleteCostume,
   getAdminCostumeById,
@@ -8,7 +13,27 @@ import {
   listPublicCostumes,
   updateCostume,
 } from "@/domain/costume";
-import { createTestContext, type TestContext } from "./helpers/test-env";
+import { suggestCostumeSlug } from "@/lib/costume-shared";
+import { getRuntime, resetRuntimeForTests } from "@/lib/runtime";
+import { POST as loginRoute } from "@/app/api/admin/auth/login/route";
+import {
+  GET as listAdminCostumesRoute,
+  POST as createAdminCostumeRoute,
+} from "@/app/api/admin/costumes/route";
+import { GET as checkSlugRoute } from "@/app/api/admin/costumes/check-slug/route";
+import {
+  DELETE as deleteAdminCostumeRoute,
+  GET as getAdminCostumeRoute,
+  PUT as updateAdminCostumeRoute,
+} from "@/app/api/admin/costumes/[id]/route";
+import { GET as listPublicCostumesRoute } from "@/app/api/public/costumes/route";
+import { GET as getPublicCostumeRoute } from "@/app/api/public/costumes/[slug]/route";
+import {
+  createTestContext,
+  TEST_DATABASE_URL,
+  truncateAllTables,
+  type TestContext,
+} from "./helpers/test-env";
 
 describe("Costume domain service seam (real PostgreSQL)", () => {
   let ctx: TestContext;
@@ -326,26 +351,67 @@ describe("Costume domain service seam (real PostgreSQL)", () => {
     expect(wildcardSearch.total).toBe(1);
     expect(wildcardSearch.items[0]?.slug).toBe("costume-015");
   });
-});
 
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { NextRequest } from "next/server";
-import { getRuntime, resetRuntimeForTests } from "@/lib/runtime";
-import { POST as loginRoute } from "@/app/api/admin/auth/login/route";
-import {
-  GET as listAdminCostumesRoute,
-  POST as createAdminCostumeRoute,
-} from "@/app/api/admin/costumes/route";
-import {
-  DELETE as deleteAdminCostumeRoute,
-  GET as getAdminCostumeRoute,
-  PUT as updateAdminCostumeRoute,
-} from "@/app/api/admin/costumes/[id]/route";
-import { GET as listPublicCostumesRoute } from "@/app/api/public/costumes/route";
-import { GET as getPublicCostumeRoute } from "@/app/api/public/costumes/[slug]/route";
-import { TEST_DATABASE_URL, truncateAllTables } from "./helpers/test-env";
+  it("generates distinct valid slugs for pure-Chinese costumes with the same size and checks availability with excludeId", async () => {
+    const slugA = suggestCostumeSlug({
+      title: "芙宁娜 枫丹礼服",
+      characterName: "芙宁娜",
+      sizeLabel: "M码",
+    });
+    const slugB = suggestCostumeSlug({
+      title: "纳西妲 须弥草神",
+      characterName: "纳西妲",
+      sizeLabel: "M码",
+    });
+    expect(slugA).not.toBe(slugB);
+    expect(slugA).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+    expect(slugB).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+
+    const created = await createCostume({
+      db: ctx.db,
+      input: {
+        slug: slugA,
+        title: "芙宁娜 枫丹礼服",
+        characterName: "芙宁娜",
+        ipSeries: "原神",
+        sizeLabel: "M码",
+        baseRentPrice: 120,
+        depositAmount: 50,
+        securityDepositAmount: 300,
+        publishStatus: "published",
+      },
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    expect(await checkCostumeSlugAvailability({ db: ctx.db, slug: slugA })).toEqual({
+      available: false,
+      normalizedSlug: slugA,
+      reason: "CONFLICT",
+    });
+    expect(
+      await checkCostumeSlugAvailability({
+        db: ctx.db,
+        slug: slugA,
+        excludeId: created.costume.id,
+      })
+    ).toEqual({
+      available: true,
+      normalizedSlug: slugA,
+      reason: "AVAILABLE",
+    });
+    expect(await checkCostumeSlugAvailability({ db: ctx.db, slug: slugB })).toEqual({
+      available: true,
+      normalizedSlug: slugB,
+      reason: "AVAILABLE",
+    });
+    expect(await checkCostumeSlugAvailability({ db: ctx.db, slug: "BAD SLUG!" })).toEqual({
+      available: false,
+      normalizedSlug: "bad slug!",
+      reason: "INVALID_FORMAT",
+    });
+  });
+});
 
 function extractCookieToken(res: Response, name = "sheepfish_admin_session"): string | null {
   const header = res.headers.get("set-cookie");
@@ -420,6 +486,13 @@ describe("Costume HTTP API Route Boundaries seam (real PostgreSQL)", () => {
     ).toBe(401);
     expect(
       (
+        await checkSlugRoute(
+          new NextRequest("http://127.0.0.1/api/admin/costumes/check-slug?slug=test")
+        )
+      ).status
+    ).toBe(401);
+    expect(
+      (
         await createAdminCostumeRoute(
           new NextRequest("http://127.0.0.1/api/admin/costumes", {
             method: "POST",
@@ -458,7 +531,7 @@ describe("Costume HTTP API Route Boundaries seam (real PostgreSQL)", () => {
     ).toBe(401);
   });
 
-  it("handles admin CRUD status codes (201/400/409/404/200) and strict public API visibility", async () => {
+  it("handles admin CRUD status codes (201/400/409/404/200), check-slug, archived 404, and strict public API visibility", async () => {
     const token = await loginAdmin();
     const authHeaders = {
       "content-type": "application/json",
@@ -508,6 +581,33 @@ describe("Costume HTTP API Route Boundaries seam (real PostgreSQL)", () => {
     expect(createDraftRes.status).toBe(201);
     const createdJson = (await createDraftRes.json()) as { costume: { id: number; slug: string } };
     const costumeId = createdJson.costume.id;
+
+    const checkConflictRes = await checkSlugRoute(
+      new NextRequest("http://127.0.0.1/api/admin/costumes/check-slug?slug=nahida-sumeru-s", {
+        headers: { cookie: `sheepfish_admin_session=${token}` },
+      })
+    );
+    expect(checkConflictRes.status).toBe(200);
+    expect(await checkConflictRes.json()).toEqual({
+      available: false,
+      normalizedSlug: "nahida-sumeru-s",
+      reason: "CONFLICT",
+    });
+
+    const checkSelfRes = await checkSlugRoute(
+      new NextRequest(
+        `http://127.0.0.1/api/admin/costumes/check-slug?slug=nahida-sumeru-s&excludeId=${costumeId}`,
+        {
+          headers: { cookie: `sheepfish_admin_session=${token}` },
+        }
+      )
+    );
+    expect(checkSelfRes.status).toBe(200);
+    expect(await checkSelfRes.json()).toEqual({
+      available: true,
+      normalizedSlug: "nahida-sumeru-s",
+      reason: "AVAILABLE",
+    });
 
     const dupRes = await createAdminCostumeRoute(
       new NextRequest("http://127.0.0.1/api/admin/costumes", {
@@ -593,6 +693,36 @@ describe("Costume HTTP API Route Boundaries seam (real PostgreSQL)", () => {
     };
     expect(publicFilteredJson.total).toBe(1);
     expect(publicFilteredJson.items[0]?.slug).toBe("nahida-sumeru-s");
+
+    const archiveRes = await updateAdminCostumeRoute(
+      new NextRequest(`http://127.0.0.1/api/admin/costumes/${costumeId}`, {
+        method: "PUT",
+        headers: authHeaders,
+        body: JSON.stringify({
+          slug: "nahida-sumeru-s",
+          title: "纳西妲 须弥草神全套",
+          characterName: "纳西妲",
+          ipSeries: "原神",
+          sizeLabel: "S码",
+          baseRentPrice: 128,
+          depositAmount: 45,
+          securityDepositAmount: 280,
+          descriptionNotes: "已下架维护",
+          publishStatus: "archived",
+          sortOrder: 1,
+        }),
+      }),
+      { params: Promise.resolve({ id: String(costumeId) }) }
+    );
+    expect(archiveRes.status).toBe(200);
+    expect(
+      (
+        await getPublicCostumeRoute(
+          new NextRequest("http://127.0.0.1/api/public/costumes/nahida-sumeru-s"),
+          { params: Promise.resolve({ slug: "nahida-sumeru-s" }) }
+        )
+      ).status
+    ).toBe(404);
 
     expect(
       (

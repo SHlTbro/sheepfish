@@ -46,13 +46,14 @@ export function useContactContext(): ContactContextValue {
 
 export function ContactCostumeBinder({ costume }: { costume: ActiveCostumeContact }) {
   const { setActiveCostume } = useContactContext();
+  const { slug, title, characterName, sizeLabel } = costume;
 
   useEffect(() => {
-    setActiveCostume(costume);
+    setActiveCostume({ slug, title, characterName, sizeLabel });
     return () => {
       setActiveCostume(null);
     };
-  }, [costume, setActiveCostume]);
+  }, [slug, title, characterName, sizeLabel, setActiveCostume]);
 
   return null;
 }

@@ -2,15 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { AlertTriangle, Loader2, Trash2, X } from "lucide-react";
-import { adminCostumeDeleteResponseSchema } from "@/lib/costume-shared";
+import {
+  adminCostumeDeleteResponseSchema,
+  type SerializableAdminCostume,
+} from "@/lib/costume-shared";
 
 interface DeleteCostumeModalProps {
-  costume: {
-    id: number;
-    title: string;
-    characterName: string;
-    slug: string;
-  };
+  costume: Pick<SerializableAdminCostume, "id" | "title" | "characterName" | "slug">;
   onClose: () => void;
   onDeleted: (deletedId: number) => void;
 }
@@ -105,15 +103,15 @@ export function DeleteCostumeModal({
           </button>
         </div>
 
-        <div className="mt-4 rounded-2xl border border-rose-100 bg-rose-50/60 px-4 py-3">
+        <div className="mt-4 min-w-0 rounded-2xl border border-rose-100 bg-rose-50/60 px-4 py-3">
           <p className="text-xs text-rose-700">即将删除以下服装：</p>
           <p
             data-testid="delete-costume-modal-name"
-            className="mt-1 break-words text-sm font-bold text-[var(--ink)]"
+            className="mt-1 break-all text-sm font-bold text-[var(--ink)] sm:break-words"
           >
             {costume.title}
           </p>
-          <p className="mt-0.5 text-xs text-[var(--muted)]">
+          <p className="mt-0.5 break-all text-xs text-[var(--muted)] sm:break-words">
             角色：{costume.characterName} · slug：{costume.slug}
           </p>
         </div>

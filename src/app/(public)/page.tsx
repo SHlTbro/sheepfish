@@ -157,7 +157,6 @@ export default async function WardrobeHomePage(props: {
             items={lookbook.items}
             total={lookbook.total}
             page={lookbook.page}
-            pageSize={lookbook.pageSize}
             totalPages={lookbook.totalPages}
             filterOptions={lookbook.filterOptions}
             activeFilters={{ query, ipSeries, sizeLabel }}
