@@ -1,13 +1,32 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   index,
   integer,
+  jsonb,
   pgTable,
   serial,
   text,
   timestamp,
 } from "drizzle-orm/pg-core";
+
+import {
+  RULE_CATEGORIES,
+  VIDEO_PLATFORMS,
+  type PackingPhotoRecord,
+  type PackingVideoLinkRecord,
+  type RuleCategory,
+  type VideoPlatform,
+} from "@/domain/rules-shared";
+
+export { RULE_CATEGORIES, VIDEO_PLATFORMS };
+export type {
+  PackingPhotoRecord,
+  PackingVideoLinkRecord,
+  RuleCategory,
+  VideoPlatform,
+};
 
 export const adminUsers = pgTable("admin_users", {
   id: serial("id").primaryKey(),
@@ -98,7 +117,59 @@ export const costumes = pgTable(
   ]
 );
 
+export const appSeedFlags = pgTable("app_seed_flags", {
+  seedKey: text("seed_key").primaryKey(),
+  seededAt: timestamp("seeded_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const ruleSections = pgTable(
+  "rule_sections",
+  {
+    id: serial("id").primaryKey(),
+    category: text("category").$type<RuleCategory>().notNull(),
+    title: text("title").notNull(),
+    items: jsonb("items").$type<string[]>().notNull(),
+    isPublished: boolean("is_published").default(true).notNull(),
+    sortOrder: integer("sort_order").default(0).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check(
+      "rule_sections_category_check",
+      sql`${table.category} IN ('hygiene','unboxing','deposit','cleaning','damage','overdue','other')`
+    ),
+    index("rule_sections_sort_idx").on(table.isPublished, table.sortOrder, table.id),
+  ]
+);
+
+export const packingSteps = pgTable(
+  "packing_steps",
+  {
+    id: serial("id").primaryKey(),
+    title: text("title").notNull(),
+    description: text("description").notNull(),
+    checklistTip: text("checklist_tip"),
+    photos: jsonb("photos")
+      .$type<PackingPhotoRecord[]>()
+      .default(sql`'[]'::jsonb`)
+      .notNull(),
+    videoLinks: jsonb("video_links")
+      .$type<PackingVideoLinkRecord[]>()
+      .default(sql`'[]'::jsonb`)
+      .notNull(),
+    isPublished: boolean("is_published").default(true).notNull(),
+    sortOrder: integer("sort_order").default(0).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("packing_steps_sort_idx").on(table.isPublished, table.sortOrder, table.id),
+  ]
+);
+
 export type AdminUserRow = typeof adminUsers.$inferSelect;
 export type AdminSessionRow = typeof adminSessions.$inferSelect;
 export type OwnerProfileRow = typeof ownerProfile.$inferSelect;
 export type CostumeRow = typeof costumes.$inferSelect;
+export type AppSeedFlagRow = typeof appSeedFlags.$inferSelect;
+export type RuleSectionRow = typeof ruleSections.$inferSelect;
+export type PackingStepRow = typeof packingSteps.$inferSelect;

@@ -2,6 +2,7 @@ import { createDatabase, type Database, type DatabaseHandle } from "@/db";
 import { runMigrations } from "@/db/migrate";
 import { ensureBootstrapAdmin } from "@/domain/auth";
 import { ensureDefaultProfile } from "@/domain/profile";
+import { ensureDefaultRulesAndPacking } from "@/domain/rules";
 import { parseEnv, type AppEnv } from "@/lib/env";
 import { createStorageAdapter, type ObjectStorageAdapter } from "@/storage/adapter";
 
@@ -30,6 +31,7 @@ async function initRuntime(): Promise<AppRuntime> {
       password: env.adminBootstrapPassword,
     });
     await ensureDefaultProfile(dbHandle.db);
+    await ensureDefaultRulesAndPacking(dbHandle.db);
   } catch (err: unknown) {
     await dbHandle.close().catch(() => undefined);
     throw err;
