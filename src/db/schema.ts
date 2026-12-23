@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -26,18 +27,28 @@ import {
   type RuleCategory,
   type VideoPlatform,
 } from "@/domain/rules-shared";
+import {
+  OCCUPANCY_TYPES,
+  RENTAL_STATUSES,
+  type OccupancyType,
+  type RentalStatus,
+} from "@/domain/schedule-shared";
 
 export {
   COSTUME_MEDIA_KINDS,
   EXTERNAL_VIDEO_LINK_SCOPES,
+  OCCUPANCY_TYPES,
+  RENTAL_STATUSES,
   RULE_CATEGORIES,
   VIDEO_PLATFORMS,
 };
 export type {
   CostumeMediaKind,
   ExternalVideoLinkScope,
+  OccupancyType,
   PackingPhotoRecord,
   PackingVideoLinkRecord,
+  RentalStatus,
   RuleCategory,
   VideoPlatform,
 };
@@ -253,6 +264,42 @@ export const packingSteps = pgTable(
   ]
 );
 
+export const scheduleBlocks = pgTable(
+  "schedule_blocks",
+  {
+    id: serial("id").primaryKey(),
+    costumeId: integer("costume_id")
+      .notNull()
+      .references(() => costumes.id, { onDelete: "cascade" }),
+    startDate: date("start_date", { mode: "string" }).notNull(),
+    endDate: date("end_date", { mode: "string" }).notNull(),
+    occupancyType: text("occupancy_type").$type<OccupancyType>().notNull(),
+    renterLabel: text("renter_label").default("").notNull(),
+    rentalStatus: text("rental_status").$type<RentalStatus>().notNull(),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check(
+      "schedule_blocks_occupancy_type_check",
+      sql`${table.occupancyType} IN ('rental', 'self_use')`
+    ),
+    check(
+      "schedule_blocks_rental_status_check",
+      sql`${table.rentalStatus} IN ('deposit_paid', 'security_paid', 'shipped', 'returned_inspecting', 'completed', 'issue_pending')`
+    ),
+    check("schedule_blocks_date_order", sql`${table.startDate} <= ${table.endDate}`),
+    index("schedule_blocks_costume_dates_idx").on(
+      table.costumeId,
+      table.startDate,
+      table.endDate
+    ),
+    index("schedule_blocks_status_start_idx").on(table.rentalStatus, table.startDate),
+    index("schedule_blocks_dates_idx").on(table.startDate, table.endDate),
+  ]
+);
+
 export type AdminUserRow = typeof adminUsers.$inferSelect;
 export type AdminSessionRow = typeof adminSessions.$inferSelect;
 export type OwnerProfileRow = typeof ownerProfile.$inferSelect;
@@ -262,3 +309,4 @@ export type ExternalVideoLinkRow = typeof externalVideoLinks.$inferSelect;
 export type AppSeedFlagRow = typeof appSeedFlags.$inferSelect;
 export type RuleSectionRow = typeof ruleSections.$inferSelect;
 export type PackingStepRow = typeof packingSteps.$inferSelect;
+export type ScheduleBlockRow = typeof scheduleBlocks.$inferSelect;

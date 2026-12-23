@@ -29,6 +29,13 @@
       "when": 1766500000000,
       "tag": "0003_slice3_media_links",
       "breakpoints": false
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1766510000000,
+      "tag": "0004_slice6_schedule",
+      "breakpoints": false
     }
   ]
 }

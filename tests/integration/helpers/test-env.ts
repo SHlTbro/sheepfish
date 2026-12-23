@@ -13,7 +13,7 @@ export const TEST_DATABASE_URL =
 
 export async function truncateAllTables(db: Database): Promise<void> {
   await db.execute(
-    sql`TRUNCATE TABLE costume_media, external_video_links, costumes, admin_sessions, admin_users, owner_profile, rule_sections, packing_steps, app_seed_flags RESTART IDENTITY CASCADE`
+    sql`TRUNCATE TABLE schedule_blocks, costume_media, external_video_links, costumes, admin_sessions, admin_users, owner_profile, rule_sections, packing_steps, app_seed_flags RESTART IDENTITY CASCADE`
   );
 }
 
