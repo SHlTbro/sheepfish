@@ -28,11 +28,12 @@ Mobile Browser (Douyin / WeChat / QQ WebView) & Desktop Admin
    - Mobile-first Lookbook UI (`390x844` baseline), pagination + filters (IP/series, character search, size, recently available) built for 100+ Costumes.
    - Always-accessible floating Owner Contact drawer (QQ/WeChat QR code long-press + one-click copy ID + optional one-click copy current Costume name). No forced pre-contact gate.
 2. **Admin Workbench (`/admin/**`)**
-   - Single-owner credential auth (Argon2id/scrypt password hash + HTTP-only `SameSite=Lax` signed/DB-backed session cookie + password change).
-   - Deeply responsive for both mobile phone (on-the-go photo/clip upload, quick schedule edits) and desktop (long-form rule cards & checklist maintenance).
-3. **Domain & Persistence Layer (`src/domain/`, `src/db/`)**
-   - Deep modules hiding Drizzle/PostgreSQL queries behind explicit domain services (`costumeService`, `scheduleService`, `rulesService`, `profileService`, `authService`, `mediaService`).
-   - **Double-Booking Invariant**: Overlapping active `Schedule Block` ranges for the same `Costume` are rejected BOTH in `scheduleService` (clear conflict message naming the conflicting block) AND at PostgreSQL level via `btree_gist` exclusion constraint on `(costume_id WITH =, daterange(start_date, end_date, '[]') WITH &&)` for active blocks.
+   - Single-owner credential auth (Node `crypto.scrypt` salted hash + timing-safe verify + DB-backed revocable session tokens in `HttpOnly`, `SameSite=Lax` cookies + password rotation revoking all prior sessions).
+   - Deeply responsive for both mobile phone (`390x844` bottom nav) and desktop (`1280x800` sidebar).
+3. **Domain & Persistence Layer (`src/domain/`, `src/db/`, `src/storage/`)**
+   - Deep modules hiding Drizzle/PostgreSQL queries behind explicit domain services (`auth`, `profile`, `media`, `health`; `costume`, `schedule`, `rules` added in subsequent slices).
+   - Slice 1 tables: `admin_users`, `admin_sessions`, and singleton `owner_profile` (`CHECK (id = 1)`). Local dev/test `Object Storage Adapter` serves uploaded WebP files via `GET /api/media/[...key]` with path-traversal guards and `X-Content-Type-Options: nosniff`; production switches to `S3StorageAdapter` (OSS/COS + CDN) via env vars.
+   - **Double-Booking Invariant (Slice 6)**: Overlapping active `Schedule Block` ranges for the same `Costume` are rejected BOTH in `scheduleService` (clear conflict message naming the conflicting block) AND at PostgreSQL level via `btree_gist` exclusion constraint on `(costume_id WITH =, daterange(start_date, end_date, '[]') WITH &&)` for active blocks.
 
 ## 3. Public vs Admin Data Isolation Boundary
 
