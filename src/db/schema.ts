@@ -53,6 +53,52 @@ export const ownerProfile = pgTable(
   (table) => [check("owner_profile_singleton", sql`${table.id} = 1`)]
 );
 
+export const COSTUME_PUBLISH_STATUSES = ["draft", "published", "archived"] as const;
+export type CostumePublishStatus = (typeof COSTUME_PUBLISH_STATUSES)[number];
+
+export const costumes = pgTable(
+  "costumes",
+  {
+    id: serial("id").primaryKey(),
+    slug: text("slug").notNull().unique(),
+    title: text("title").notNull(),
+    characterName: text("character_name").notNull(),
+    ipSeries: text("ip_series").notNull(),
+    sizeLabel: text("size_label").notNull(),
+    baseRentPrice: integer("base_rent_price").notNull(),
+    depositAmount: integer("deposit_amount").notNull(),
+    securityDepositAmount: integer("security_deposit_amount").notNull(),
+    descriptionNotes: text("description_notes").notNull().default(""),
+    publishStatus: text("publish_status")
+      .$type<CostumePublishStatus>()
+      .notNull()
+      .default("draft"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check("costumes_base_rent_price_non_negative", sql`${table.baseRentPrice} >= 0`),
+    check("costumes_deposit_amount_non_negative", sql`${table.depositAmount} >= 0`),
+    check(
+      "costumes_security_deposit_amount_non_negative",
+      sql`${table.securityDepositAmount} >= 0`
+    ),
+    check(
+      "costumes_publish_status_valid",
+      sql`${table.publishStatus} IN ('draft', 'published', 'archived')`
+    ),
+    index("costumes_publish_status_sort_created_idx").on(
+      table.publishStatus,
+      table.sortOrder,
+      table.createdAt
+    ),
+    index("costumes_ip_series_idx").on(table.ipSeries),
+    index("costumes_size_label_idx").on(table.sizeLabel),
+  ]
+);
+
 export type AdminUserRow = typeof adminUsers.$inferSelect;
 export type AdminSessionRow = typeof adminSessions.$inferSelect;
 export type OwnerProfileRow = typeof ownerProfile.$inferSelect;
+export type CostumeRow = typeof costumes.$inferSelect;

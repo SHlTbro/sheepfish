@@ -1,0 +1,329 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  createCostume,
+  deleteCostume,
+  getAdminCostumeById,
+  getPublicCostumeBySlug,
+  listAdminCostumes,
+  listPublicCostumes,
+  updateCostume,
+} from "@/domain/costume";
+import { createTestContext, type TestContext } from "./helpers/test-env";
+
+describe("Costume domain service seam (real PostgreSQL)", () => {
+  let ctx: TestContext;
+
+  beforeAll(async () => {
+    ctx = await createTestContext();
+  });
+
+  beforeEach(async () => {
+    await ctx.resetDb();
+  });
+
+  afterAll(async () => {
+    await ctx.cleanup();
+  });
+
+  it("supports full CRUD lifecycle, multiline notes, status transitions, and sort order", async () => {
+    const created = await createCostume({
+      db: ctx.db,
+      input: {
+        slug: "furina-fontaine-m",
+        title: "芙宁娜 枫丹礼服全套",
+        characterName: "芙宁娜",
+        ipSeries: "原神",
+        sizeLabel: "M码",
+        baseRentPrice: 120,
+        depositAmount: 50,
+        securityDepositAmount: 300,
+        descriptionNotes: "建议身高 158-166cm\n三围 86/68/90\n加租假发 +25 元",
+        publishStatus: "draft",
+        sortOrder: 5,
+      },
+    });
+
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(created.costume.slug).toBe("furina-fontaine-m");
+    expect(created.costume.publishStatus).toBe("draft");
+    expect(created.costume.descriptionNotes).toBe(
+      "建议身高 158-166cm\n三围 86/68/90\n加租假发 +25 元"
+    );
+
+    const fetched = await getAdminCostumeById({ db: ctx.db, id: created.costume.id });
+    expect(fetched?.id).toBe(created.costume.id);
+
+    const updated = await updateCostume({
+      db: ctx.db,
+      id: created.costume.id,
+      input: {
+        slug: "furina-fontaine-m",
+        title: "芙宁娜 枫丹礼服高定版",
+        characterName: "芙宁娜",
+        ipSeries: "原神",
+        sizeLabel: "M码",
+        baseRentPrice: 145,
+        depositAmount: 60,
+        securityDepositAmount: 350,
+        descriptionNotes: "已重做帽子配件\n建议体重 95-110 斤",
+        publishStatus: "published",
+        sortOrder: 1,
+      },
+    });
+    expect(updated.ok).toBe(true);
+    if (!updated.ok) return;
+    expect(updated.costume.baseRentPrice).toBe(145);
+    expect(updated.costume.publishStatus).toBe("published");
+    expect(updated.costume.sortOrder).toBe(1);
+
+    const adminList = await listAdminCostumes({ db: ctx.db, status: "published" });
+    expect(adminList.items).toHaveLength(1);
+    expect(adminList.counts).toEqual({ all: 1, draft: 0, published: 1, archived: 0 });
+
+    const deleted = await deleteCostume({ db: ctx.db, id: created.costume.id });
+    expect(deleted).toEqual({ ok: true });
+
+    const deletedAgain = await deleteCostume({ db: ctx.db, id: created.costume.id });
+    expect(deletedAgain).toEqual({ ok: false, code: "NOT_FOUND" });
+    expect(await getAdminCostumeById({ db: ctx.db, id: created.costume.id })).toBeNull();
+  });
+
+  it("rejects duplicate slug on create and update, and rejects invalid/negative/NUL inputs", async () => {
+    const baseInput = {
+      slug: "raiden-shogun-s",
+      title: "雷电将军 稻妻常服",
+      characterName: "雷电将军",
+      ipSeries: "原神",
+      sizeLabel: "S码",
+      baseRentPrice: 110,
+      depositAmount: 50,
+      securityDepositAmount: 300,
+      descriptionNotes: "",
+      publishStatus: "published" as const,
+      sortOrder: 0,
+    };
+
+    const first = await createCostume({ db: ctx.db, input: baseInput });
+    expect(first.ok).toBe(true);
+
+    const duplicate = await createCostume({ db: ctx.db, input: baseInput });
+    expect(duplicate).toEqual({ ok: false, code: "SLUG_CONFLICT" });
+
+    const second = await createCostume({
+      db: ctx.db,
+      input: { ...baseInput, slug: "raiden-shogun-m", sizeLabel: "M码" },
+    });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+
+    const renameConflict = await updateCostume({
+      db: ctx.db,
+      id: second.costume.id,
+      input: { ...baseInput, slug: "raiden-shogun-s" },
+    });
+    expect(renameConflict).toEqual({ ok: false, code: "SLUG_CONFLICT" });
+
+    const invalidNegative = await createCostume({
+      db: ctx.db,
+      input: {
+        ...baseInput,
+        slug: "bad-price",
+        baseRentPrice: -10,
+        depositAmount: -1,
+        securityDepositAmount: -5,
+      },
+    });
+    expect(invalidNegative.ok).toBe(false);
+    if (!invalidNegative.ok && invalidNegative.code === "VALIDATION_ERROR") {
+      expect(invalidNegative.issues.baseRentPrice).toBeTruthy();
+      expect(invalidNegative.issues.depositAmount).toBeTruthy();
+      expect(invalidNegative.issues.securityDepositAmount).toBeTruthy();
+    }
+
+    const invalidEmptyAndSlug = await createCostume({
+      db: ctx.db,
+      input: {
+        ...baseInput,
+        slug: "Invalid Slug!!",
+        title: "   ",
+        characterName: "",
+        ipSeries: "",
+        sizeLabel: "",
+      },
+    });
+    expect(invalidEmptyAndSlug.ok).toBe(false);
+    if (!invalidEmptyAndSlug.ok && invalidEmptyAndSlug.code === "VALIDATION_ERROR") {
+      expect(invalidEmptyAndSlug.issues.slug).toBeTruthy();
+      expect(invalidEmptyAndSlug.issues.title).toBeTruthy();
+      expect(invalidEmptyAndSlug.issues.characterName).toBeTruthy();
+      expect(invalidEmptyAndSlug.issues.ipSeries).toBeTruthy();
+      expect(invalidEmptyAndSlug.issues.sizeLabel).toBeTruthy();
+    }
+
+    const nulByte = await createCostume({
+      db: ctx.db,
+      input: {
+        ...baseInput,
+        slug: "nul-test",
+        descriptionNotes: "正常文案\u0000注入",
+      },
+    });
+    expect(nulByte.ok).toBe(false);
+    if (!nulByte.ok && nulByte.code === "VALIDATION_ERROR") {
+      expect(nulByte.issues.descriptionNotes).toBeTruthy();
+    }
+  });
+
+  it("strictly isolates draft and archived costumes from public lists, search, detail, and filterOptions", async () => {
+    await createCostume({
+      db: ctx.db,
+      input: {
+        slug: "secret-draft",
+        title: "秘密草稿套组",
+        characterName: "保密角色A",
+        ipSeries: "未公开作品IP",
+        sizeLabel: "XXXL特制",
+        baseRentPrice: 99,
+        depositAmount: 30,
+        securityDepositAmount: 200,
+        descriptionNotes: "草稿内部备注",
+        publishStatus: "draft",
+        sortOrder: 0,
+      },
+    });
+
+    await createCostume({
+      db: ctx.db,
+      input: {
+        slug: "retired-archived",
+        title: "已下架历史套组",
+        characterName: "保密角色B",
+        ipSeries: "已绝版作品IP",
+        sizeLabel: "XS绝版",
+        baseRentPrice: 88,
+        depositAmount: 30,
+        securityDepositAmount: 200,
+        descriptionNotes: "下架说明",
+        publishStatus: "archived",
+        sortOrder: 0,
+      },
+    });
+
+    await createCostume({
+      db: ctx.db,
+      input: {
+        slug: "public-firefly",
+        title: "流萤 匹诺康尼常服",
+        characterName: "流萤",
+        ipSeries: "崩坏：星穹铁道",
+        sizeLabel: "S码",
+        baseRentPrice: 130,
+        depositAmount: 50,
+        securityDepositAmount: 300,
+        descriptionNotes: "含发箍与外套",
+        publishStatus: "published",
+        sortOrder: 1,
+      },
+    });
+
+    expect(await getPublicCostumeBySlug({ db: ctx.db, slug: "secret-draft" })).toBeNull();
+    expect(await getPublicCostumeBySlug({ db: ctx.db, slug: "retired-archived" })).toBeNull();
+    expect(await getPublicCostumeBySlug({ db: ctx.db, slug: "does-not-exist" })).toBeNull();
+
+    const detail = await getPublicCostumeBySlug({ db: ctx.db, slug: "public-firefly" });
+    expect(detail).not.toBeNull();
+    expect(detail?.characterName).toBe("流萤");
+    expect("publishStatus" in (detail ?? {})).toBe(false);
+    expect("id" in (detail ?? {})).toBe(false);
+
+    const list = await listPublicCostumes({ db: ctx.db });
+    expect(list.total).toBe(1);
+    expect(list.items.map((c) => c.slug)).toEqual(["public-firefly"]);
+    expect(list.filterOptions.ipSeriesList).toEqual(["崩坏：星穹铁道"]);
+    expect(list.filterOptions.sizeLabels).toEqual(["S码"]);
+
+    const draftSearch = await listPublicCostumes({ db: ctx.db, query: "保密角色" });
+    expect(draftSearch.total).toBe(0);
+    expect(draftSearch.items).toEqual([]);
+  });
+
+  it("handles 100 seeded costumes with accurate search, IP/size filtering, and duplicate-free pagination", async () => {
+    const ips = ["原神", "崩坏：星穹铁道", "明日方舟", "初音未来", "蔚蓝档案"];
+    const sizes = ["S码", "M码", "L码", "均码"];
+
+    for (let i = 1; i <= 100; i += 1) {
+      const ipSeries = ips[(i - 1) % ips.length]!;
+      const sizeLabel = sizes[(i - 1) % sizes.length]!;
+      const publishStatus =
+        i <= 72 ? "published" : i <= 88 ? "draft" : ("archived" as const);
+      const padded = String(i).padStart(3, "0");
+      const res = await createCostume({
+        db: ctx.db,
+        input: {
+          slug: `costume-${padded}`,
+          title: `${ipSeries} 精选套组 #${padded}`,
+          characterName: i === 15 ? "特殊角色_50%" : `角色${padded}`,
+          ipSeries: publishStatus === "published" ? ipSeries : `仅后台IP-${publishStatus}`,
+          sizeLabel: publishStatus === "published" ? sizeLabel : `仅后台码-${publishStatus}`,
+          baseRentPrice: 80 + i,
+          depositAmount: 40,
+          securityDepositAmount: 200,
+          descriptionNotes: `第 ${padded} 套说明`,
+          publishStatus,
+          sortOrder: i % 10,
+        },
+      });
+      expect(res.ok).toBe(true);
+    }
+
+    const firstPage = await listPublicCostumes({ db: ctx.db, page: 1, pageSize: 12 });
+    expect(firstPage.total).toBe(72);
+    expect(firstPage.totalPages).toBe(6);
+    expect(firstPage.items).toHaveLength(12);
+    expect(firstPage.filterOptions.ipSeriesList.sort()).toEqual([...ips].sort());
+    expect(firstPage.filterOptions.sizeLabels.sort()).toEqual([...sizes].sort());
+
+    const seenSlugs = new Set<string>();
+    for (let p = 1; p <= firstPage.totalPages; p += 1) {
+      const pageRes = await listPublicCostumes({ db: ctx.db, page: p, pageSize: 12 });
+      expect(pageRes.page).toBe(p);
+      expect(pageRes.items).toHaveLength(12);
+      for (const item of pageRes.items) {
+        expect(seenSlugs.has(item.slug)).toBe(false);
+        seenSlugs.add(item.slug);
+      }
+    }
+    expect(seenSlugs.size).toBe(72);
+
+    const outOfRange = await listPublicCostumes({ db: ctx.db, page: 7, pageSize: 12 });
+    expect(outOfRange.items).toEqual([]);
+    expect(outOfRange.total).toBe(72);
+
+    const clamped = await listPublicCostumes({ db: ctx.db, page: -5, pageSize: 999 });
+    expect(clamped.page).toBe(1);
+    expect(clamped.pageSize).toBe(48);
+    expect(clamped.items).toHaveLength(48);
+
+    const ipFiltered = await listPublicCostumes({ db: ctx.db, ipSeries: "原神", pageSize: 48 });
+    expect(ipFiltered.total).toBe(15);
+    expect(ipFiltered.items.every((c) => c.ipSeries === "原神")).toBe(true);
+
+    const sizeFiltered = await listPublicCostumes({ db: ctx.db, sizeLabel: "M码", pageSize: 48 });
+    expect(sizeFiltered.total).toBe(18);
+    expect(sizeFiltered.items.every((c) => c.sizeLabel === "M码")).toBe(true);
+
+    const combo = await listPublicCostumes({
+      db: ctx.db,
+      ipSeries: "原神",
+      sizeLabel: "S码",
+      query: "001",
+    });
+    expect(combo.total).toBe(1);
+    expect(combo.items[0]?.slug).toBe("costume-001");
+
+    const wildcardSearch = await listPublicCostumes({ db: ctx.db, query: "_50%" });
+    expect(wildcardSearch.total).toBe(1);
+    expect(wildcardSearch.items[0]?.slug).toBe("costume-015");
+  });
+});
