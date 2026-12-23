@@ -9,7 +9,10 @@
 ## 常用命令
 
 - 治理与防腐蚀检查：`node scripts/check_project.mjs`
-- 应用骨架落位后补齐并维护：`npm run typecheck` / `npm run lint` / `npm run test` / `npm run test:e2e` / `docker compose up -d`
+- 开发数据库启动：`docker compose -f docker-compose.dev.yml up -d --wait`
+- 类型/规范/构建：`npm run typecheck` / `npm run lint` / `npm run build`
+- 真库集成与双端 E2E：`npm run test` / `npm run test:e2e`
+- 项目活体探针：`node .agents/skills/verify-sheepfish/scripts/verify-sheepfish.mjs <launch|doctor|drive|cleanup> --run-id <id>`
 
 ## 不可违背红线
 

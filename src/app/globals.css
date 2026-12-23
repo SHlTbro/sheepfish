@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+:root {
+  --canvas: #faf7f3;
+  --surface: #ffffff;
+  --ink: #1e1924;
+  --muted: #6c6170;
+  --border: #eae1d8;
+  --accent: #c84b78;
+  --accent-strong: #ab3661;
+  --accent-soft: #fceef3;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--canvas);
+  color: var(--ink);
+  font-family:
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Microsoft YaHei",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
