@@ -20,6 +20,17 @@ export type ParseJsonResult =
   | { ok: true; data: unknown }
   | { ok: false; response: NextResponse };
 
+export function parsePositiveIntId(raw: string): number | null {
+  if (!/^[1-9]\d*$/.test(raw)) {
+    return null;
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value > 2_147_483_647) {
+    return null;
+  }
+  return value;
+}
+
 export async function parseJsonBody(request: NextRequest): Promise<ParseJsonResult> {
   try {
     const data: unknown = await request.json();

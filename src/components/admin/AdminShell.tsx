@@ -4,9 +4,11 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  BookOpenCheck,
   ExternalLink,
   KeyRound,
   LogOut,
+  PackageCheck,
   Shirt,
   Sparkles,
   UserRoundCog,
@@ -20,6 +22,8 @@ interface AdminShellProps {
 const NAV_ITEMS = [
   { href: "/admin", label: "名片与联系", icon: UserRoundCog },
   { href: "/admin/costumes", label: "服装衣橱", icon: Shirt },
+  { href: "/admin/rules", label: "租衣规则", icon: BookOpenCheck },
+  { href: "/admin/packing", label: "返还打包", icon: PackageCheck },
   { href: "/admin/security", label: "账号安全", icon: KeyRound },
 ] as const;
 
@@ -111,20 +115,32 @@ export function AdminShell({ username, children }: AdminShellProps) {
       </aside>
 
       <div className="min-w-0 flex-1">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface)]/95 px-4 py-3 backdrop-blur-xs md:hidden">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)]/95 px-4 py-3 backdrop-blur-xs md:hidden">
           <div className="flex min-w-0 items-center gap-2">
             <Sparkles className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
             <span className="truncate text-sm font-bold text-[var(--ink)]">
               羊鱼管理台 · {username}
             </span>
           </div>
-          <Link
-            href="/"
-            className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 text-xs font-medium text-[var(--ink)]"
-          >
-            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>前台</span>
-          </Link>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Link
+              href="/"
+              className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 text-xs font-medium text-[var(--ink)]"
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>前台</span>
+            </Link>
+            <button
+              type="button"
+              disabled={loggingOut}
+              onClick={handleLogout}
+              data-testid="admin-logout-mobile"
+              className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 text-xs font-semibold text-rose-700 disabled:opacity-50"
+            >
+              <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{loggingOut ? "退出中" : "退出"}</span>
+            </button>
+          </div>
         </header>
 
         <main className="mx-auto w-full max-w-4xl px-4 py-5 sm:px-6 sm:py-8">
@@ -142,7 +158,7 @@ export function AdminShell({ username, children }: AdminShellProps) {
 
       <nav
         aria-label="移动端后台导航"
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-[var(--border)] bg-[var(--surface)] px-1.5 py-1.5 md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-[var(--border)] bg-[var(--surface)] px-1 py-1.5 md:hidden"
       >
         {NAV_ITEMS.map((item) => {
           const active = isNavItemActive(pathname, item.href);
@@ -151,25 +167,16 @@ export function AdminShell({ username, children }: AdminShellProps) {
             <Link
               key={item.href}
               href={item.href}
-              className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-semibold ${
+              aria-label={item.label}
+              className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10px] font-semibold leading-tight ${
                 active ? "bg-[var(--accent-soft)] text-[var(--accent-strong)]" : "text-[var(--muted)]"
               }`}
             >
-              <Icon className="h-4 w-4" aria-hidden="true" />
-              <span className="truncate">{item.label}</span>
+              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="max-w-full truncate">{item.label}</span>
             </Link>
           );
         })}
-        <button
-          type="button"
-          disabled={loggingOut}
-          onClick={handleLogout}
-          data-testid="admin-logout-mobile"
-          className="flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-semibold text-rose-700 disabled:opacity-50"
-        >
-          <LogOut className="h-4 w-4" aria-hidden="true" />
-          <span className="truncate">{loggingOut ? "退出中" : "退出"}</span>
-        </button>
       </nav>
     </div>
   );
