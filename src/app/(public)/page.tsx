@@ -1,11 +1,55 @@
 import Link from "next/link";
 import { BookOpenCheck, Megaphone, PackageCheck, Sparkles } from "lucide-react";
+import { DEFAULT_PUBLIC_PAGE_SIZE, listPublicCostumes } from "@/domain/costume";
 import { getCachedPublicOwnerProfile } from "@/lib/public-profile-cache";
+import { getRuntime } from "@/lib/runtime";
+import { WardrobeLookbook } from "@/components/public/WardrobeLookbook";
 
 export const dynamic = "force-dynamic";
 
-export default async function WardrobeHomePage() {
-  const profile = await getCachedPublicOwnerProfile();
+type RawSearchParams = Record<string, string | string[] | undefined>;
+
+function readParam(params: RawSearchParams, key: string): string {
+  const value = params[key];
+  if (typeof value === "string") return value;
+  if (Array.isArray(value) && typeof value[0] === "string") return value[0];
+  return "";
+}
+
+function parsePageParam(raw: string): number {
+  if (!/^\d+$/.test(raw.trim())) return 1;
+  const parsed = Number(raw.trim());
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : 1;
+}
+
+export default async function WardrobeHomePage(props: {
+  searchParams: Promise<RawSearchParams>;
+}) {
+  const [profile, runtime, rawParams] = await Promise.all([
+    getCachedPublicOwnerProfile(),
+    getRuntime(),
+    props.searchParams,
+  ]);
+
+  const query = readParam(rawParams, "q").trim();
+  const ipSeries = readParam(rawParams, "ip").trim();
+  const sizeLabel = readParam(rawParams, "size").trim();
+  const page = parsePageParam(readParam(rawParams, "page"));
+
+  const lookbook = await listPublicCostumes({
+    db: runtime.db,
+    query,
+    ipSeries,
+    sizeLabel,
+    page,
+    pageSize: DEFAULT_PUBLIC_PAGE_SIZE,
+  });
+
+  const hasAnyPublished =
+    lookbook.filterOptions.ipSeriesList.length > 0 ||
+    lookbook.filterOptions.sizeLabels.length > 0 ||
+    lookbook.total > 0;
+
   const avatarInitial = profile.displayName.slice(0, 1) || "羊";
 
   return (
@@ -93,20 +137,32 @@ export default async function WardrobeHomePage() {
           <span className="text-xs text-[var(--muted)]">一客一洗 · 实拍细节 · 透明档期</span>
         </div>
 
-        <div
-          data-testid="wardrobe-empty-state"
-          className="rounded-3xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-14 text-center"
-        >
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
-            <Sparkles className="h-6 w-6" aria-hidden="true" />
+        {!hasAnyPublished ? (
+          <div
+            data-testid="wardrobe-empty-state"
+            className="rounded-3xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-6 py-14 text-center"
+          >
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
+              <Sparkles className="h-6 w-6" aria-hidden="true" />
+            </div>
+            <h3 className="mt-4 text-base font-semibold text-[var(--ink)]">
+              衣橱整理中，第一批精选 Cos 服即将上架
+            </h3>
+            <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-[var(--muted)] sm:text-sm">
+              你可以先点击上方查看租衣与返还打包规范，或直接点击右下角「联系租衣」加 QQ / 微信提前问档期。
+            </p>
           </div>
-          <h3 className="mt-4 text-base font-semibold text-[var(--ink)]">
-            衣橱整理中，第一批精选 Cos 服即将上架
-          </h3>
-          <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-[var(--muted)] sm:text-sm">
-            你可以先点击上方查看租衣与返还打包规范，或直接点击右下角「联系租衣」加 QQ / 微信提前问档期。
-          </p>
-        </div>
+        ) : (
+          <WardrobeLookbook
+            items={lookbook.items}
+            total={lookbook.total}
+            page={lookbook.page}
+            pageSize={lookbook.pageSize}
+            totalPages={lookbook.totalPages}
+            filterOptions={lookbook.filterOptions}
+            activeFilters={{ query, ipSeries, sizeLabel }}
+          />
+        )}
       </section>
 
       <footer className="mt-10 flex items-center justify-between gap-4 border-t border-[var(--border)] pt-5 text-xs text-[var(--muted)]">

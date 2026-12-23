@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, Copy, MessageCircleHeart, X } from "lucide-react";
+import { Check, Copy, MessageCircleHeart, Sparkles, X } from "lucide-react";
 import type { PublicOwnerProfile } from "@/domain/profile";
+import { useContactContext } from "@/components/public/ContactContext";
 
 interface ContactDrawerProps {
   profile: PublicOwnerProfile;
 }
 
-type ContactChannel = "wechat" | "qq";
+type ContactChannel = "wechat" | "qq" | "costume";
 
 type CopyState = {
   target: ContactChannel;
@@ -16,7 +17,7 @@ type CopyState = {
 } | null;
 
 function ContactCopyRow(props: {
-  channel: ContactChannel;
+  channel: "wechat" | "qq";
   label: string;
   buttonLabel: string;
   appLabel: string;
@@ -89,8 +90,13 @@ function ContactQrCard(props: { url: string; alt: string; caption: string; testI
 }
 
 export function ContactDrawer({ profile }: ContactDrawerProps) {
+  const { activeCostume } = useContactContext();
   const [open, setOpen] = useState(false);
   const [copyState, setCopyState] = useState<CopyState>(null);
+
+  useEffect(() => {
+    setCopyState(null);
+  }, [activeCostume?.slug, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -120,6 +126,12 @@ export function ContactDrawer({ profile }: ContactDrawerProps) {
   const hasAnyContact = Boolean(
     profile.qqNumber || profile.wechatId || profile.qqQrUrl || profile.wechatQrUrl
   );
+
+  const costumeInquiryText = activeCostume
+    ? `你好，想咨询「${activeCostume.title}」（${activeCostume.characterName} · ${activeCostume.sizeLabel}）的档期`
+    : "";
+  const isCostumeCopied = copyState?.target === "costume" && copyState.mode === "copied";
+  const showCostumeFeedback = copyState?.target === "costume";
 
   return (
     <>
@@ -164,58 +176,108 @@ export function ContactDrawer({ profile }: ContactDrawerProps) {
               </button>
             </div>
 
-            {!hasAnyContact ? (
-              <div className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--canvas)] px-4 py-6 text-center text-sm text-[var(--muted)]">
-                博主暂未配置 QQ / 微信联系方式，请通过抖音私信联系。
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {profile.wechatId ? (
-                  <ContactCopyRow
-                    channel="wechat"
-                    label="微信号"
-                    buttonLabel="复制微信"
-                    appLabel="微信"
-                    value={profile.wechatId}
-                    copyState={copyState}
-                    onCopy={handleCopy}
-                  />
-                ) : null}
-
-                {profile.qqNumber ? (
-                  <ContactCopyRow
-                    channel="qq"
-                    label="QQ 号"
-                    buttonLabel="复制 QQ"
-                    appLabel="QQ"
-                    value={profile.qqNumber}
-                    copyState={copyState}
-                    onCopy={handleCopy}
-                  />
-                ) : null}
-
-                {profile.wechatQrUrl || profile.qqQrUrl ? (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {profile.wechatQrUrl ? (
-                      <ContactQrCard
-                        url={profile.wechatQrUrl}
-                        alt="博主微信二维码"
-                        caption="微信二维码 · 长按识别添加"
-                        testId="contact-wechat-qr"
-                      />
-                    ) : null}
-                    {profile.qqQrUrl ? (
-                      <ContactQrCard
-                        url={profile.qqQrUrl}
-                        alt="博主 QQ 二维码"
-                        caption="QQ 二维码 · 长按识别添加"
-                        testId="contact-qq-qr"
-                      />
-                    ) : null}
+            <div className="space-y-4">
+              {activeCostume ? (
+                <div
+                  data-testid="contact-costume-quick-copy"
+                  className="rounded-2xl border border-[#f5d2df] bg-[var(--accent-soft)]/70 p-3.5"
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-strong)]">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>当前浏览服装（可选快捷复制）</span>
                   </div>
-                ) : null}
-              </div>
-            )}
+                  <input
+                    readOnly
+                    value={costumeInquiryText}
+                    aria-label="当前咨询服装名称"
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="mt-1.5 block w-full truncate bg-transparent text-xs font-medium text-[var(--ink)] outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleCopy("costume", costumeInquiryText)}
+                    data-testid="copy-costume-button"
+                    className="mt-2.5 inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[var(--accent-strong)]"
+                  >
+                    {isCostumeCopied ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" />
+                        <span>已复制当前服装名</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>一键复制当前服装名去咨询</span>
+                      </>
+                    )}
+                  </button>
+                  {showCostumeFeedback ? (
+                    <p
+                      role="status"
+                      data-testid="copy-feedback-costume"
+                      className="mt-2 text-xs font-medium text-emerald-700"
+                    >
+                      {isCostumeCopied
+                        ? `已复制「${activeCostume.title}」咨询话术，私聊直接粘贴即可`
+                        : "当前浏览器不支持自动复制，请长按上方服装话术手动复制"}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {!hasAnyContact ? (
+                <div className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--canvas)] px-4 py-6 text-center text-sm text-[var(--muted)]">
+                  博主暂未配置 QQ / 微信联系方式，请通过抖音私信联系。
+                </div>
+              ) : (
+                <>
+                  {profile.wechatId ? (
+                    <ContactCopyRow
+                      channel="wechat"
+                      label="微信号"
+                      buttonLabel="复制微信"
+                      appLabel="微信"
+                      value={profile.wechatId}
+                      copyState={copyState}
+                      onCopy={handleCopy}
+                    />
+                  ) : null}
+
+                  {profile.qqNumber ? (
+                    <ContactCopyRow
+                      channel="qq"
+                      label="QQ 号"
+                      buttonLabel="复制 QQ"
+                      appLabel="QQ"
+                      value={profile.qqNumber}
+                      copyState={copyState}
+                      onCopy={handleCopy}
+                    />
+                  ) : null}
+
+                  {profile.wechatQrUrl || profile.qqQrUrl ? (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {profile.wechatQrUrl ? (
+                        <ContactQrCard
+                          url={profile.wechatQrUrl}
+                          alt="博主微信二维码"
+                          caption="微信二维码 · 长按识别添加"
+                          testId="contact-wechat-qr"
+                        />
+                      ) : null}
+                      {profile.qqQrUrl ? (
+                        <ContactQrCard
+                          url={profile.qqQrUrl}
+                          alt="博主 QQ 二维码"
+                          caption="QQ 二维码 · 长按识别添加"
+                          testId="contact-qq-qr"
+                        />
+                      ) : null}
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </div>
           </div>
         </div>
       ) : null}

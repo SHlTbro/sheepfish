@@ -7,6 +7,7 @@ import {
   ExternalLink,
   KeyRound,
   LogOut,
+  Shirt,
   Sparkles,
   UserRoundCog,
 } from "lucide-react";
@@ -18,8 +19,16 @@ interface AdminShellProps {
 
 const NAV_ITEMS = [
   { href: "/admin", label: "名片与联系", icon: UserRoundCog },
+  { href: "/admin/costumes", label: "服装衣橱", icon: Shirt },
   { href: "/admin/security", label: "账号安全", icon: KeyRound },
 ] as const;
+
+function isNavItemActive(pathname: string, href: string): boolean {
+  if (href === "/admin") {
+    return pathname === "/admin";
+  }
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
 
 export function AdminShell({ username, children }: AdminShellProps) {
   const pathname = usePathname();
@@ -61,7 +70,7 @@ export function AdminShell({ username, children }: AdminShellProps) {
 
         <nav aria-label="后台导航" className="mt-4 flex-1 space-y-1.5">
           {NAV_ITEMS.map((item) => {
-            const active = pathname === item.href;
+            const active = isNavItemActive(pathname, item.href);
             const Icon = item.icon;
             return (
               <Link
@@ -118,7 +127,7 @@ export function AdminShell({ username, children }: AdminShellProps) {
           </Link>
         </header>
 
-        <main className="mx-auto w-full max-w-3xl px-4 py-5 sm:px-6 sm:py-8">
+        <main className="mx-auto w-full max-w-4xl px-4 py-5 sm:px-6 sm:py-8">
           {logoutError ? (
             <div
               role="alert"
@@ -133,21 +142,21 @@ export function AdminShell({ username, children }: AdminShellProps) {
 
       <nav
         aria-label="移动端后台导航"
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 border-t border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-[var(--border)] bg-[var(--surface)] px-1.5 py-1.5 md:hidden"
       >
         {NAV_ITEMS.map((item) => {
-          const active = pathname === item.href;
+          const active = isNavItemActive(pathname, item.href);
           const Icon = item.icon;
           return (
             <Link
               key={item.href}
               href={item.href}
-              className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold ${
+              className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-semibold ${
                 active ? "bg-[var(--accent-soft)] text-[var(--accent-strong)]" : "text-[var(--muted)]"
               }`}
             >
               <Icon className="h-4 w-4" aria-hidden="true" />
-              <span>{item.label}</span>
+              <span className="truncate">{item.label}</span>
             </Link>
           );
         })}
@@ -156,10 +165,10 @@ export function AdminShell({ username, children }: AdminShellProps) {
           disabled={loggingOut}
           onClick={handleLogout}
           data-testid="admin-logout-mobile"
-          className="flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold text-rose-700 disabled:opacity-50"
+          className="flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-semibold text-rose-700 disabled:opacity-50"
         >
           <LogOut className="h-4 w-4" aria-hidden="true" />
-          <span>{loggingOut ? "退出中" : "退出"}</span>
+          <span className="truncate">{loggingOut ? "退出中" : "退出"}</span>
         </button>
       </nav>
     </div>
