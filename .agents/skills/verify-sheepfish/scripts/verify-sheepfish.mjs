@@ -169,8 +169,21 @@ async function cmdDoctor(flags) {
     throw new Error(`Doctor failed: unauthenticated /api/admin/profile returned ${adminRes.status}`);
   }
 
+  const publicCostumesRes = await fetch(`${state.baseUrl}/api/public/costumes`);
+  const publicCostumesJson = await publicCostumesRes.json();
+  if (publicCostumesRes.status !== 200 || !Array.isArray(publicCostumesJson?.items)) {
+    throw new Error(`Doctor failed: /api/public/costumes returned ${publicCostumesRes.status}`);
+  }
+
+  const adminCostumesRes = await fetch(`${state.baseUrl}/api/admin/costumes`);
+  if (adminCostumesRes.status !== 401) {
+    throw new Error(
+      `Doctor failed: unauthenticated /api/admin/costumes returned ${adminCostumesRes.status}`
+    );
+  }
+
   console.log(
-    `DOCTOR OK: pid=${state.pid} url=${state.baseUrl} health=200 publicProfile=sanitized adminGuard=401`
+    `DOCTOR OK: pid=${state.pid} url=${state.baseUrl} health=200 publicProfile=sanitized publicCostumes=200 adminGuard=401`
   );
 }
 
