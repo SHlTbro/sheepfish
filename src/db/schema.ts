@@ -9,8 +9,15 @@ import {
   serial,
   text,
   timestamp,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
+import {
+  COSTUME_MEDIA_KINDS,
+  EXTERNAL_VIDEO_LINK_SCOPES,
+  type CostumeMediaKind,
+  type ExternalVideoLinkScope,
+} from "@/domain/costume-media-shared";
 import {
   RULE_CATEGORIES,
   VIDEO_PLATFORMS,
@@ -20,8 +27,15 @@ import {
   type VideoPlatform,
 } from "@/domain/rules-shared";
 
-export { RULE_CATEGORIES, VIDEO_PLATFORMS };
+export {
+  COSTUME_MEDIA_KINDS,
+  EXTERNAL_VIDEO_LINK_SCOPES,
+  RULE_CATEGORIES,
+  VIDEO_PLATFORMS,
+};
 export type {
+  CostumeMediaKind,
+  ExternalVideoLinkScope,
   PackingPhotoRecord,
   PackingVideoLinkRecord,
   RuleCategory,
@@ -117,6 +131,79 @@ export const costumes = pgTable(
   ]
 );
 
+export const costumeMedia = pgTable(
+  "costume_media",
+  {
+    id: serial("id").primaryKey(),
+    costumeId: integer("costume_id")
+      .notNull()
+      .references(() => costumes.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<CostumeMediaKind>().notNull(),
+    objectKey: text("object_key").notNull(),
+    publicUrl: text("public_url").notNull(),
+    posterUrl: text("poster_url"),
+    watermarked: boolean("watermarked").default(false).notNull(),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    width: integer("width"),
+    height: integer("height"),
+    sortOrder: integer("sort_order").default(0).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check("costume_media_kind_check", sql`${table.kind} IN ('gallery_photo', 'short_clip')`),
+    check("costume_media_size_bytes_positive", sql`${table.sizeBytes} > 0`),
+    index("costume_media_costume_kind_sort_idx").on(
+      table.costumeId,
+      table.kind,
+      table.sortOrder,
+      table.id
+    ),
+    uniqueIndex("costume_media_one_short_clip_per_costume_idx")
+      .on(table.costumeId)
+      .where(sql`${table.kind} = 'short_clip'`),
+  ]
+);
+
+export const externalVideoLinks = pgTable(
+  "external_video_links",
+  {
+    id: serial("id").primaryKey(),
+    scope: text("scope").$type<ExternalVideoLinkScope>().notNull(),
+    costumeId: integer("costume_id").references(() => costumes.id, {
+      onDelete: "cascade",
+    }),
+    platform: text("platform").$type<VideoPlatform>().notNull(),
+    title: text("title").notNull(),
+    url: text("url").notNull(),
+    shareToken: text("share_token").default("").notNull(),
+    coverImageUrl: text("cover_image_url"),
+    coverObjectKey: text("cover_object_key"),
+    sortOrder: integer("sort_order").default(0).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check(
+      "external_video_links_scope_check",
+      sql`${table.scope} IN ('costume_showcase', 'costume_packing', 'global_packing')`
+    ),
+    check(
+      "external_video_links_platform_check",
+      sql`${table.platform} IN ('douyin', 'xiaohongshu')`
+    ),
+    check(
+      "external_video_links_scope_costume_check",
+      sql`(${table.scope} = 'global_packing' AND ${table.costumeId} IS NULL) OR (${table.scope} IN ('costume_showcase', 'costume_packing') AND ${table.costumeId} IS NOT NULL)`
+    ),
+    index("external_video_links_costume_scope_sort_idx").on(
+      table.costumeId,
+      table.scope,
+      table.sortOrder,
+      table.id
+    ),
+  ]
+);
+
 export const appSeedFlags = pgTable("app_seed_flags", {
   seedKey: text("seed_key").primaryKey(),
   seededAt: timestamp("seeded_at", { withTimezone: true }).defaultNow().notNull(),
@@ -170,6 +257,8 @@ export type AdminUserRow = typeof adminUsers.$inferSelect;
 export type AdminSessionRow = typeof adminSessions.$inferSelect;
 export type OwnerProfileRow = typeof ownerProfile.$inferSelect;
 export type CostumeRow = typeof costumes.$inferSelect;
+export type CostumeMediaRow = typeof costumeMedia.$inferSelect;
+export type ExternalVideoLinkRow = typeof externalVideoLinks.$inferSelect;
 export type AppSeedFlagRow = typeof appSeedFlags.$inferSelect;
 export type RuleSectionRow = typeof ruleSections.$inferSelect;
 export type PackingStepRow = typeof packingSteps.$inferSelect;
