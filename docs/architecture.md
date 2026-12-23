@@ -1,0 +1,54 @@
+# Architecture (Living Document)
+
+> Update in-place in the same PR whenever module boundaries, schemas, or deployment contracts change. Never create versioned copies (e.g. `architecture-v2.md`).
+
+## 1. System Topology (100-Costume China Private-Domain Target)
+
+```text
+Mobile Browser (Douyin / WeChat / QQ WebView) & Desktop Admin
+                         │ HTTPS (Personal ICP Domain)
+                         ▼
+             Caddy (Auto HTTPS Reverse Proxy)
+                         │
+                         ▼
+       Next.js App Router (SSR Public + /admin + API)
+           ├──► PostgreSQL 16 (Drizzle ORM, tuned for 2C2G)
+           └──► Object Storage Adapter (S3-compatible)
+                  ├── Dev / CI: Local disk or MinIO
+                  └── Prod: Alibaba Cloud OSS / Tencent Cloud COS + CDN
+```
+
+- **Target server**: Domestic China lightweight server (2C2G) running Docker Compose (`caddy` + `app` + `postgres`).
+- **Bandwidth decoupling**: All `Media Asset` reads (compressed WebP photos and 5–10s `short_clip` previews) serve from OSS/COS CDN in production so traffic spikes from viral Douyin videos never saturate the 2C2G host.
+- **Zero long-video hosting**: Full Douyin try-on showcases and return packing walkthrough videos are strictly `External Video Link` cards pointing to Douyin or Xiaohongshu.
+
+## 2. Module Boundaries
+
+1. **Public Wardrobe Surface (`/`, `/costumes/[slug]`, `/rules`, `/packing`)**
+   - Mobile-first Lookbook UI (`390x844` baseline), pagination + filters (IP/series, character search, size, recently available) built for 100+ Costumes.
+   - Always-accessible floating Owner Contact drawer (QQ/WeChat QR code long-press + one-click copy ID + optional one-click copy current Costume name). No forced pre-contact gate.
+2. **Admin Workbench (`/admin/**`)**
+   - Single-owner credential auth (Argon2id/scrypt password hash + HTTP-only `SameSite=Lax` signed/DB-backed session cookie + password change).
+   - Deeply responsive for both mobile phone (on-the-go photo/clip upload, quick schedule edits) and desktop (long-form rule cards & checklist maintenance).
+3. **Domain & Persistence Layer (`src/domain/`, `src/db/`)**
+   - Deep modules hiding Drizzle/PostgreSQL queries behind explicit domain services (`costumeService`, `scheduleService`, `rulesService`, `profileService`, `authService`, `mediaService`).
+   - **Double-Booking Invariant**: Overlapping active `Schedule Block` ranges for the same `Costume` are rejected BOTH in `scheduleService` (clear conflict message naming the conflicting block) AND at PostgreSQL level via `btree_gist` exclusion constraint on `(costume_id WITH =, daterange(start_date, end_date, '[]') WITH &&)` for active blocks.
+
+## 3. Public vs Admin Data Isolation Boundary
+
+| Entity | Public Wardrobe & Public API | Admin Workbench (`/admin`) |
+| --- | --- | --- |
+| `Costume` | Only `published` costumes (title, character, IP, size, pricing, notes, media, checklist, external links, overrides) | All costumes including `draft` / `archived` |
+| `Schedule Block` | **Sanitized projection only**: `{ startDate, endDate }` (`Public Availability Calendar`) | Full record: `occupancyType`, `renterLabel`, `rentalStatus`, `notes`, timestamps |
+| `Owner Profile` | Display info, announcement, QQ/WeChat IDs & QR URLs, Douyin handle | Editable fields + watermark config (never exposes password hash or session tokens) |
+| Secrets / Env | **Forbidden** in client bundles and public responses | Server-only (`DATABASE_URL`, `SESSION_SECRET`, `S3_*`) |
+
+## 4. Media & Watermark Pipeline
+
+- **Images (`gallery_photo`, checklist photos, covers, step photos, QR codes)**: Validated MIME/size on server → resized & converted to WebP → optional server-side diagonal/corner watermark using Owner's Douyin handle → uploaded via `Object Storage Adapter`.
+- **Short Try-On Clips (`short_clip`)**: Accepted formats MP4 (H.264) / animated WebP / GIF, hard size cap `≤ 15 MB`, uploaded via `Object Storage Adapter` and rendered with muted loop autoplay + poster fallback for WeChat/Douyin mobile WebViews.
+
+## 5. Deployment & CI/CD
+
+- Multi-stage Next.js `standalone` Dockerfile + `docker-compose.yml` (`caddy`, `app`, `postgres`) + automated PostgreSQL daily dump script (`pg_dump`).
+- GitHub Actions CI runs `node scripts/check_project.mjs`, typecheck, lint, unit/integration tests against real PostgreSQL, Playwright E2E probe, and Docker image build validation.
