@@ -102,7 +102,7 @@ async function cmdLaunch(flags) {
     LOCAL_STORAGE_DIR: paths.uploadsDir,
     ADMIN_BOOTSTRAP_USERNAME: process.env.ADMIN_BOOTSTRAP_USERNAME ?? "admin",
     ADMIN_BOOTSTRAP_PASSWORD: process.env.ADMIN_BOOTSTRAP_PASSWORD ?? "sheepfish-e2e-pass1",
-    COOKIE_SECURE: "false",
+    COOKIE_SECURE: "auto",
   };
 
   const outFd = fs.openSync(paths.logFile, "w");

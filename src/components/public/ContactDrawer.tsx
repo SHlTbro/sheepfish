@@ -8,10 +8,85 @@ interface ContactDrawerProps {
   profile: PublicOwnerProfile;
 }
 
+type ContactChannel = "wechat" | "qq";
+
 type CopyState = {
-  target: "qq" | "wechat";
+  target: ContactChannel;
   mode: "copied" | "fallback";
 } | null;
+
+function ContactCopyRow(props: {
+  channel: ContactChannel;
+  label: string;
+  buttonLabel: string;
+  appLabel: string;
+  value: string;
+  copyState: CopyState;
+  onCopy: (channel: ContactChannel, value: string) => void;
+}) {
+  const isCopied = props.copyState?.target === props.channel && props.copyState.mode === "copied";
+  const showFeedback = props.copyState?.target === props.channel;
+
+  return (
+    <div className="rounded-2xl border border-[var(--border)] bg-[var(--canvas)] p-3.5">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <span className="text-xs font-medium text-[var(--muted)]">{props.label}</span>
+          <input
+            readOnly
+            value={props.value}
+            aria-label={props.label}
+            onFocus={(e) => e.currentTarget.select()}
+            className="mt-0.5 block w-full bg-transparent text-sm font-semibold text-[var(--ink)] outline-none"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => props.onCopy(props.channel, props.value)}
+          data-testid={`copy-${props.channel}-button`}
+          className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)] shadow-xs ring-1 ring-[var(--border)] transition hover:bg-[var(--accent-soft)] hover:text-[var(--accent-strong)]"
+        >
+          {isCopied ? (
+            <>
+              <Check className="h-3.5 w-3.5 text-emerald-600" />
+              <span>已复制</span>
+            </>
+          ) : (
+            <>
+              <Copy className="h-3.5 w-3.5" />
+              <span>{props.buttonLabel}</span>
+            </>
+          )}
+        </button>
+      </div>
+      {showFeedback ? (
+        <p
+          role="status"
+          data-testid={`copy-feedback-${props.channel}`}
+          className="mt-2 text-xs font-medium text-emerald-700"
+        >
+          {isCopied
+            ? `已复制${props.label}，打开 ${props.appLabel} 粘贴搜索即可添加`
+            : `当前浏览器不支持自动复制，请长按上方${props.label}手动复制`}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function ContactQrCard(props: { url: string; alt: string; caption: string; testId: string }) {
+  return (
+    <figure className="rounded-2xl border border-[var(--border)] bg-[var(--canvas)] p-3 text-center">
+      <img
+        src={props.url}
+        alt={props.alt}
+        data-testid={props.testId}
+        className="mx-auto aspect-square w-44 max-w-full rounded-xl bg-white object-contain p-1.5"
+      />
+      <figcaption className="mt-2 text-xs text-[var(--muted)]">{props.caption}</figcaption>
+    </figure>
+  );
+}
 
 export function ContactDrawer({ profile }: ContactDrawerProps) {
   const [open, setOpen] = useState(false);
@@ -28,7 +103,7 @@ export function ContactDrawer({ profile }: ContactDrawerProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open]);
 
-  async function handleCopy(target: "qq" | "wechat", value: string) {
+  async function handleCopy(target: ContactChannel, value: string) {
     if (!value) return;
     try {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
@@ -96,124 +171,46 @@ export function ContactDrawer({ profile }: ContactDrawerProps) {
             ) : (
               <div className="space-y-4">
                 {profile.wechatId ? (
-                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--canvas)] p-3.5">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <span className="text-xs font-medium text-[var(--muted)]">微信号</span>
-                        <input
-                          readOnly
-                          value={profile.wechatId}
-                          aria-label="微信号"
-                          onFocus={(e) => e.currentTarget.select()}
-                          className="mt-0.5 block w-full bg-transparent text-sm font-semibold text-[var(--ink)] outline-none"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleCopy("wechat", profile.wechatId)}
-                        data-testid="copy-wechat-button"
-                        className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)] shadow-xs ring-1 ring-[var(--border)] transition hover:bg-[var(--accent-soft)] hover:text-[var(--accent-strong)]"
-                      >
-                        {copyState?.target === "wechat" && copyState.mode === "copied" ? (
-                          <>
-                            <Check className="h-3.5 w-3.5 text-emerald-600" />
-                            <span>已复制</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3.5 w-3.5" />
-                            <span>复制微信</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    {copyState?.target === "wechat" ? (
-                      <p
-                        role="status"
-                        data-testid="copy-feedback-wechat"
-                        className="mt-2 text-xs font-medium text-emerald-700"
-                      >
-                        {copyState.mode === "copied"
-                          ? "已复制微信号，打开微信粘贴搜索即可添加"
-                          : "当前浏览器不支持自动复制，请长按上方微信号手动复制"}
-                      </p>
-                    ) : null}
-                  </div>
+                  <ContactCopyRow
+                    channel="wechat"
+                    label="微信号"
+                    buttonLabel="复制微信"
+                    appLabel="微信"
+                    value={profile.wechatId}
+                    copyState={copyState}
+                    onCopy={handleCopy}
+                  />
                 ) : null}
 
                 {profile.qqNumber ? (
-                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--canvas)] p-3.5">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <span className="text-xs font-medium text-[var(--muted)]">QQ 号</span>
-                        <input
-                          readOnly
-                          value={profile.qqNumber}
-                          aria-label="QQ 号"
-                          onFocus={(e) => e.currentTarget.select()}
-                          className="mt-0.5 block w-full bg-transparent text-sm font-semibold text-[var(--ink)] outline-none"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleCopy("qq", profile.qqNumber)}
-                        data-testid="copy-qq-button"
-                        className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--ink)] shadow-xs ring-1 ring-[var(--border)] transition hover:bg-[var(--accent-soft)] hover:text-[var(--accent-strong)]"
-                      >
-                        {copyState?.target === "qq" && copyState.mode === "copied" ? (
-                          <>
-                            <Check className="h-3.5 w-3.5 text-emerald-600" />
-                            <span>已复制</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3.5 w-3.5" />
-                            <span>复制 QQ</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    {copyState?.target === "qq" ? (
-                      <p
-                        role="status"
-                        data-testid="copy-feedback-qq"
-                        className="mt-2 text-xs font-medium text-emerald-700"
-                      >
-                        {copyState.mode === "copied"
-                          ? "已复制 QQ 号，打开 QQ 粘贴搜索即可添加"
-                          : "当前浏览器不支持自动复制，请长按上方 QQ 号手动复制"}
-                      </p>
-                    ) : null}
-                  </div>
+                  <ContactCopyRow
+                    channel="qq"
+                    label="QQ 号"
+                    buttonLabel="复制 QQ"
+                    appLabel="QQ"
+                    value={profile.qqNumber}
+                    copyState={copyState}
+                    onCopy={handleCopy}
+                  />
                 ) : null}
 
                 {profile.wechatQrUrl || profile.qqQrUrl ? (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     {profile.wechatQrUrl ? (
-                      <figure className="rounded-2xl border border-[var(--border)] bg-[var(--canvas)] p-3 text-center">
-                        <img
-                          src={profile.wechatQrUrl}
-                          alt="博主微信二维码"
-                          data-testid="contact-wechat-qr"
-                          className="mx-auto aspect-square w-44 max-w-full rounded-xl bg-white object-contain p-1.5"
-                        />
-                        <figcaption className="mt-2 text-xs text-[var(--muted)]">
-                          微信二维码 · 长按识别添加
-                        </figcaption>
-                      </figure>
+                      <ContactQrCard
+                        url={profile.wechatQrUrl}
+                        alt="博主微信二维码"
+                        caption="微信二维码 · 长按识别添加"
+                        testId="contact-wechat-qr"
+                      />
                     ) : null}
                     {profile.qqQrUrl ? (
-                      <figure className="rounded-2xl border border-[var(--border)] bg-[var(--canvas)] p-3 text-center">
-                        <img
-                          src={profile.qqQrUrl}
-                          alt="博主 QQ 二维码"
-                          data-testid="contact-qq-qr"
-                          className="mx-auto aspect-square w-44 max-w-full rounded-xl bg-white object-contain p-1.5"
-                        />
-                        <figcaption className="mt-2 text-xs text-[var(--muted)]">
-                          QQ 二维码 · 长按识别添加
-                        </figcaption>
-                      </figure>
+                      <ContactQrCard
+                        url={profile.qqQrUrl}
+                        alt="博主 QQ 二维码"
+                        caption="QQ 二维码 · 长按识别添加"
+                        testId="contact-qq-qr"
+                      />
                     ) : null}
                   </div>
                 ) : null}

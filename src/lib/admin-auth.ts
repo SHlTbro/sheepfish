@@ -5,26 +5,55 @@ import { verifySession, type AuthenticatedAdmin } from "@/domain/auth";
 import type { AppEnv } from "@/lib/env";
 import { getRuntime } from "@/lib/runtime";
 
-export function attachSessionCookie(
-  response: NextResponse,
-  env: AppEnv,
-  token: string,
-  expiresAt: Date
-): void {
-  response.cookies.set(env.sessionCookieName, token, {
+export function resolveCookieSecure(params: { env: AppEnv; request: NextRequest }): boolean {
+  switch (params.env.cookieSecureMode) {
+    case "true":
+      return true;
+    case "false":
+      return false;
+    case "auto": {
+      const forwardedProto = params.request.headers
+        .get("x-forwarded-proto")
+        ?.split(",")[0]
+        ?.trim()
+        .toLowerCase();
+      if (forwardedProto) {
+        return forwardedProto === "https";
+      }
+      return params.request.nextUrl.protocol === "https:";
+    }
+    default: {
+      const _exhaustive: never = params.env.cookieSecureMode;
+      return _exhaustive;
+    }
+  }
+}
+
+export function attachSessionCookie(params: {
+  response: NextResponse;
+  request: NextRequest;
+  env: AppEnv;
+  token: string;
+  expiresAt: Date;
+}): void {
+  params.response.cookies.set(params.env.sessionCookieName, params.token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: env.cookieSecure,
+    secure: resolveCookieSecure({ env: params.env, request: params.request }),
     path: "/",
-    expires: expiresAt,
+    expires: params.expiresAt,
   });
 }
 
-export function clearSessionCookie(response: NextResponse, env: AppEnv): void {
-  response.cookies.set(env.sessionCookieName, "", {
+export function clearSessionCookie(params: {
+  response: NextResponse;
+  request: NextRequest;
+  env: AppEnv;
+}): void {
+  params.response.cookies.set(params.env.sessionCookieName, "", {
     httpOnly: true,
     sameSite: "lax",
-    secure: env.cookieSecure,
+    secure: resolveCookieSecure({ env: params.env, request: params.request }),
     path: "/",
     maxAge: 0,
   });

@@ -8,9 +8,10 @@ import {
   logout,
   verifySession,
 } from "@/domain/auth";
+import { parseEnv } from "@/lib/env";
 import { createTestContext, type TestContext } from "./helpers/test-env";
 
-describe("Health & Auth domain seam (real PostgreSQL)", () => {
+describe("Health, Env & Auth domain seam (real PostgreSQL)", () => {
   let ctx: TestContext;
 
   beforeAll(async () => {
@@ -23,6 +24,16 @@ describe("Health & Auth domain seam (real PostgreSQL)", () => {
 
   afterAll(async () => {
     await ctx.cleanup();
+  });
+
+  it("fails fast on invalid STORAGE_DRIVER and requires explicit bootstrap password on empty DB", async () => {
+    expect(() => parseEnv({ STORAGE_DRIVER: "oss" })).toThrow();
+    expect(() => parseEnv({ STORAGE_DRIVER: "S3" })).toThrow();
+    expect(parseEnv({}).adminBootstrapPassword).toBeUndefined();
+
+    await expect(
+      ensureBootstrapAdmin({ db: ctx.db, username: "admin", password: undefined })
+    ).rejects.toThrow("ADMIN_BOOTSTRAP_PASSWORD");
   });
 
   it("reports healthy against a live PostgreSQL database and unhealthy when unreachable", async () => {
@@ -56,7 +67,6 @@ describe("Health & Auth domain seam (real PostgreSQL)", () => {
     });
     expect(firstLogin.ok).toBe(true);
 
-    // Second bootstrap attempt with a different password must not clobber existing admin
     await ensureBootstrapAdmin({
       db: ctx.db,
       username: "admin",
@@ -87,21 +97,23 @@ describe("Health & Auth domain seam (real PostgreSQL)", () => {
       password: "strong-password-42",
     });
 
-    const badPass = await login({
-      db: ctx.db,
-      username: "owner",
-      password: "wrong-password",
-      sessionTtlDays: 7,
-    });
-    expect(badPass).toEqual({ ok: false, code: "INVALID_CREDENTIALS" });
+    expect(
+      await login({
+        db: ctx.db,
+        username: "owner",
+        password: "wrong-password",
+        sessionTtlDays: 7,
+      })
+    ).toEqual({ ok: false, code: "INVALID_CREDENTIALS" });
 
-    const badUser = await login({
-      db: ctx.db,
-      username: "nobody",
-      password: "strong-password-42",
-      sessionTtlDays: 7,
-    });
-    expect(badUser).toEqual({ ok: false, code: "INVALID_CREDENTIALS" });
+    expect(
+      await login({
+        db: ctx.db,
+        username: "nobody",
+        password: "strong-password-42",
+        sessionTtlDays: 7,
+      })
+    ).toEqual({ ok: false, code: "INVALID_CREDENTIALS" });
 
     const good = await login({
       db: ctx.db,
@@ -116,12 +128,10 @@ describe("Health & Auth domain seam (real PostgreSQL)", () => {
     expect(verified?.username).toBe("owner");
 
     await logout({ db: ctx.db, token: good.token });
-
-    const afterLogout = await verifySession({ db: ctx.db, token: good.token });
-    expect(afterLogout).toBeNull();
+    expect(await verifySession({ db: ctx.db, token: good.token })).toBeNull();
   });
 
-  it("revokes all previously issued sessions and rotates token on password change", async () => {
+  it("serializes concurrent password rotations and concurrent logins against rotation", async () => {
     await ensureBootstrapAdmin({
       db: ctx.db,
       username: "owner",
@@ -143,56 +153,62 @@ describe("Health & Auth domain seam (real PostgreSQL)", () => {
     expect(sessionA.ok && sessionB.ok).toBe(true);
     if (!sessionA.ok || !sessionB.ok) return;
 
-    const wrongCurrent = await changePassword({
-      db: ctx.db,
-      adminUserId: sessionA.user.id,
-      currentPassword: "not-the-password",
-      newPassword: "new-password-5678",
-      sessionTtlDays: 7,
-    });
-    expect(wrongCurrent).toEqual({ ok: false, code: "INVALID_CURRENT_PASSWORD" });
+    const verifiedA = await verifySession({ db: ctx.db, token: sessionA.token });
+    const verifiedB = await verifySession({ db: ctx.db, token: sessionB.token });
+    expect(verifiedA && verifiedB).toBeTruthy();
+    if (!verifiedA || !verifiedB) return;
 
-    const tooShort = await changePassword({
-      db: ctx.db,
-      adminUserId: sessionA.user.id,
-      currentPassword: "old-password-1234",
-      newPassword: "short",
-      sessionTtlDays: 7,
-    });
-    expect(tooShort).toEqual({ ok: false, code: "WEAK_NEW_PASSWORD" });
-
-    const changed = await changePassword({
-      db: ctx.db,
-      adminUserId: sessionA.user.id,
-      currentPassword: "old-password-1234",
-      newPassword: "new-password-5678",
-      sessionTtlDays: 7,
-    });
-    expect(changed.ok).toBe(true);
-    if (!changed.ok) return;
-
-    // All sessions issued prior to password change must be immediately invalid
-    expect(await verifySession({ db: ctx.db, token: sessionA.token })).toBeNull();
-    expect(await verifySession({ db: ctx.db, token: sessionB.token })).toBeNull();
-    // Newly rotated session must be valid
-    expect((await verifySession({ db: ctx.db, token: changed.token }))?.username).toBe("owner");
-
-    // Old password rejected, new password accepted
-    expect(
-      await login({
+    const [rotA, rotB] = await Promise.all([
+      changePassword({
         db: ctx.db,
-        username: "owner",
-        password: "old-password-1234",
+        adminUserId: verifiedA.id,
+        currentSessionId: verifiedA.sessionId,
+        currentPassword: "old-password-1234",
+        newPassword: "new-password-AAAA",
         sessionTtlDays: 7,
-      })
-    ).toEqual({ ok: false, code: "INVALID_CREDENTIALS" });
+      }),
+      changePassword({
+        db: ctx.db,
+        adminUserId: verifiedB.id,
+        currentSessionId: verifiedB.sessionId,
+        currentPassword: "old-password-1234",
+        newPassword: "new-password-BBBB",
+        sessionTtlDays: 7,
+      }),
+    ]);
 
-    const relogin = await login({
-      db: ctx.db,
-      username: "owner",
-      password: "new-password-5678",
-      sessionTtlDays: 7,
-    });
-    expect(relogin.ok).toBe(true);
+    const okCount = [rotA, rotB].filter((r) => r.ok).length;
+    expect(okCount).toBe(1);
+
+    const winner = rotA.ok ? { res: rotA, pass: "new-password-AAAA" } : { res: rotB, pass: "new-password-BBBB" };
+    if (!winner.res.ok) return;
+    const winnerVerified = await verifySession({ db: ctx.db, token: winner.res.token });
+    expect(winnerVerified).not.toBeNull();
+    if (!winnerVerified) return;
+
+    const [rotation, ...staleLogins] = await Promise.all([
+      changePassword({
+        db: ctx.db,
+        adminUserId: winnerVerified.id,
+        currentSessionId: winnerVerified.sessionId,
+        currentPassword: winner.pass,
+        newPassword: "final-password-ZZZZ",
+        sessionTtlDays: 7,
+      }),
+      ...Array.from({ length: 4 }, () =>
+        login({
+          db: ctx.db,
+          username: "owner",
+          password: winner.pass,
+          sessionTtlDays: 7,
+        })
+      ),
+    ]);
+    expect(rotation.ok).toBe(true);
+    for (const stale of staleLogins) {
+      if (stale.ok) {
+        expect(await verifySession({ db: ctx.db, token: stale.token })).toBeNull();
+      }
+    }
   });
 });

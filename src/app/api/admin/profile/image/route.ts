@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { MAX_IMAGE_MB } from "@/domain/media";
 import {
   profileImageSlotSchema,
   updateOwnerProfileImage,
@@ -45,7 +46,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         return NextResponse.json({ error: "上传文件为空" }, { status: 400 });
       case "FILE_TOO_LARGE":
         return NextResponse.json(
-          { error: "图片不能超过 10MB，请压缩后重试" },
+          { error: `图片不能超过 ${MAX_IMAGE_MB}MB，请压缩后重试` },
           { status: 413 }
         );
       case "INVALID_IMAGE_TYPE":

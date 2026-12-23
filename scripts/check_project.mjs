@@ -164,7 +164,7 @@ const codeFiles = [
   ...walkFiles("app", (rel) => /\.(ts|tsx|js|jsx|mjs)$/.test(rel)),
 ].filter((rel) => !/\.test\.|\.spec\.|\/__tests__\//.test(rel));
 
-const serverSecrets = ["DATABASE_URL", "S3_SECRET_ACCESS_KEY", "SESSION_SECRET"];
+const serverSecrets = ["DATABASE_URL", "S3_SECRET_ACCESS_KEY", "ADMIN_BOOTSTRAP_PASSWORD"];
 for (const file of codeFiles) {
   const content = readText(file) || "";
   if (/\bMOCK_DATA\b/.test(content)) {

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getAdminOwnerProfile, updateOwnerProfile } from "@/domain/profile";
 import { requireAdminApi } from "@/lib/admin-auth";
 import { getRuntime } from "@/lib/runtime";
+import { parseJsonBody } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -21,15 +22,13 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
     return auth.response;
   }
 
-  let rawBody: unknown;
-  try {
-    rawBody = await request.json();
-  } catch {
-    return NextResponse.json({ error: "请求体格式无效" }, { status: 400 });
+  const body = await parseJsonBody(request);
+  if (!body.ok) {
+    return body.response;
   }
 
   const runtime = await getRuntime();
-  const result = await updateOwnerProfile({ db: runtime.db, input: rawBody });
+  const result = await updateOwnerProfile({ db: runtime.db, input: body.data });
   if (!result.ok) {
     const firstIssue = Object.values(result.issues)[0] ?? "表单内容校验失败";
     return NextResponse.json(

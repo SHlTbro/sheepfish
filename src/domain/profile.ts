@@ -3,15 +3,18 @@ import { z } from "zod";
 import type { Database } from "@/db";
 import { ownerProfile, type OwnerProfileRow } from "@/db/schema";
 import { uploadImage } from "@/domain/media";
+import { extractZodFieldIssues, noNulString } from "@/lib/validation";
 import type { ObjectStorageAdapter } from "@/storage/adapter";
 
 const SINGLETON_ID = 1;
 
 export const ownerProfileInputSchema = z.object({
-  displayName: z.string().trim().min(1, "请填写博主展示昵称").max(60, "昵称不能超过 60 字"),
-  douyinHandle: z.string().trim().max(60, "抖音号不能超过 60 字").default(""),
-  announcement: z
-    .string()
+  displayName: noNulString()
+    .trim()
+    .min(1, "请填写博主展示昵称")
+    .max(60, "昵称不能超过 60 字"),
+  douyinHandle: noNulString().trim().max(60, "抖音号不能超过 60 字").default(""),
+  announcement: noNulString()
     .max(300, "公告不能超过 300 字")
     .nullable()
     .optional()
@@ -20,9 +23,12 @@ export const ownerProfileInputSchema = z.object({
       const trimmed = v.trim();
       return trimmed.length > 0 ? trimmed : null;
     }),
-  qqNumber: z.string().trim().max(40, "QQ 号不能超过 40 字").default(""),
-  wechatId: z.string().trim().max(60, "微信号不能超过 60 字").default(""),
-  defaultWatermarkText: z.string().trim().max(80, "默认水印文案不能超过 80 字").default(""),
+  qqNumber: noNulString().trim().max(40, "QQ 号不能超过 40 字").default(""),
+  wechatId: noNulString().trim().max(60, "微信号不能超过 60 字").default(""),
+  defaultWatermarkText: noNulString()
+    .trim()
+    .max(80, "默认水印文案不能超过 80 字")
+    .default(""),
 });
 
 export type OwnerProfileInput = z.input<typeof ownerProfileInputSchema>;
@@ -30,24 +36,19 @@ export type OwnerProfileInput = z.input<typeof ownerProfileInputSchema>;
 export const profileImageSlotSchema = z.enum(["avatar", "qqQr", "wechatQr"]);
 export type ProfileImageSlot = z.infer<typeof profileImageSlotSchema>;
 
-export interface PublicOwnerProfile {
-  displayName: string;
-  douyinHandle: string;
-  avatarUrl: string | null;
-  announcement: string | null;
-  qqNumber: string;
-  wechatId: string;
-  qqQrUrl: string | null;
-  wechatQrUrl: string | null;
-}
+export type PublicOwnerProfile = Pick<
+  OwnerProfileRow,
+  | "displayName"
+  | "douyinHandle"
+  | "avatarUrl"
+  | "announcement"
+  | "qqNumber"
+  | "wechatId"
+  | "qqQrUrl"
+  | "wechatQrUrl"
+>;
 
-export interface AdminOwnerProfile extends PublicOwnerProfile {
-  avatarObjectKey: string | null;
-  qqQrObjectKey: string | null;
-  wechatQrObjectKey: string | null;
-  defaultWatermarkText: string;
-  updatedAt: Date;
-}
+export type AdminOwnerProfile = Omit<OwnerProfileRow, "id">;
 
 export function toPublicOwnerProfile(row: OwnerProfileRow): PublicOwnerProfile {
   return {
@@ -129,14 +130,11 @@ export async function updateOwnerProfile(params: {
 }): Promise<UpdateOwnerProfileResult> {
   const parsed = ownerProfileInputSchema.safeParse(params.input);
   if (!parsed.success) {
-    const issues: Record<string, string> = {};
-    for (const issue of parsed.error.issues) {
-      const field = issue.path.join(".") || "form";
-      if (!issues[field]) {
-        issues[field] = issue.message;
-      }
-    }
-    return { ok: false, code: "VALIDATION_ERROR", issues };
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      issues: extractZodFieldIssues(parsed.error),
+    };
   }
 
   await ensureDefaultProfile(params.db);
@@ -171,7 +169,7 @@ export async function updateOwnerProfileImage(params: {
   slot: ProfileImageSlot;
   buffer: Buffer;
 }): Promise<UpdateProfileImageResult> {
-  const current = await ensureDefaultProfile(params.db);
+  await ensureDefaultProfile(params.db);
   const maxWidth = params.slot === "avatar" ? 800 : 1200;
 
   const uploaded = await uploadImage({
@@ -185,47 +183,67 @@ export async function updateOwnerProfileImage(params: {
   }
 
   let previousKey: string | null = null;
-  let patch: Partial<typeof ownerProfile.$inferInsert>;
-
-  switch (params.slot) {
-    case "avatar":
-      previousKey = current.avatarObjectKey;
-      patch = {
-        avatarUrl: uploaded.publicUrl,
-        avatarObjectKey: uploaded.key,
-        updatedAt: new Date(),
-      };
-      break;
-    case "qqQr":
-      previousKey = current.qqQrObjectKey;
-      patch = {
-        qqQrUrl: uploaded.publicUrl,
-        qqQrObjectKey: uploaded.key,
-        updatedAt: new Date(),
-      };
-      break;
-    case "wechatQr":
-      previousKey = current.wechatQrObjectKey;
-      patch = {
-        wechatQrUrl: uploaded.publicUrl,
-        wechatQrObjectKey: uploaded.key,
-        updatedAt: new Date(),
-      };
-      break;
-    default: {
-      const _exhaustive: never = params.slot;
-      return _exhaustive;
-    }
-  }
-
   let row: OwnerProfileRow | undefined;
+
   try {
-    const updated = await params.db
-      .update(ownerProfile)
-      .set(patch)
-      .where(eq(ownerProfile.id, SINGLETON_ID))
-      .returning();
-    row = updated[0];
+    const result = await params.db.transaction(async (tx) => {
+      const locked = await tx
+        .select()
+        .from(ownerProfile)
+        .where(eq(ownerProfile.id, SINGLETON_ID))
+        .for("update")
+        .limit(1);
+
+      const current = locked[0];
+      if (!current) {
+        throw new Error("Singleton owner_profile row missing");
+      }
+
+      let supersededKey: string | null = null;
+      let patch: Partial<typeof ownerProfile.$inferInsert>;
+
+      switch (params.slot) {
+        case "avatar":
+          supersededKey = current.avatarObjectKey;
+          patch = {
+            avatarUrl: uploaded.publicUrl,
+            avatarObjectKey: uploaded.key,
+            updatedAt: new Date(),
+          };
+          break;
+        case "qqQr":
+          supersededKey = current.qqQrObjectKey;
+          patch = {
+            qqQrUrl: uploaded.publicUrl,
+            qqQrObjectKey: uploaded.key,
+            updatedAt: new Date(),
+          };
+          break;
+        case "wechatQr":
+          supersededKey = current.wechatQrObjectKey;
+          patch = {
+            wechatQrUrl: uploaded.publicUrl,
+            wechatQrObjectKey: uploaded.key,
+            updatedAt: new Date(),
+          };
+          break;
+        default: {
+          const _exhaustive: never = params.slot;
+          return _exhaustive;
+        }
+      }
+
+      const updated = await tx
+        .update(ownerProfile)
+        .set(patch)
+        .where(eq(ownerProfile.id, SINGLETON_ID))
+        .returning();
+
+      return { updatedRow: updated[0], supersededKey };
+    });
+
+    row = result.updatedRow;
+    previousKey = result.supersededKey;
   } catch (err: unknown) {
     await params.storage.deleteObject(uploaded.key).catch(() => undefined);
     throw err;

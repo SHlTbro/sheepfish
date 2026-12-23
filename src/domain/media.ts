@@ -1,15 +1,16 @@
 import crypto from "node:crypto";
 import sharp from "sharp";
-import type { ObjectStorageAdapter } from "@/storage/adapter";
+import type { ObjectStorageAdapter, SafeObjectKey } from "@/storage/adapter";
 
 const ALLOWED_IMAGE_FORMATS = new Set(["jpeg", "png", "webp", "gif", "avif"]);
-const DEFAULT_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_IMAGE_MB = MAX_IMAGE_BYTES / (1024 * 1024);
 const DEFAULT_MAX_IMAGE_WIDTH = 1600;
 
 export type UploadImageResult =
   | {
       ok: true;
-      key: string;
+      key: SafeObjectKey;
       publicUrl: string;
       width: number;
       height: number;
@@ -27,7 +28,7 @@ export async function uploadImage(params: {
   maxBytes?: number;
   maxWidth?: number;
 }): Promise<UploadImageResult> {
-  const maxBytes = params.maxBytes ?? DEFAULT_MAX_IMAGE_BYTES;
+  const maxBytes = params.maxBytes ?? MAX_IMAGE_BYTES;
   const maxWidth = params.maxWidth ?? DEFAULT_MAX_IMAGE_WIDTH;
 
   if (params.buffer.length === 0) {
@@ -37,22 +38,20 @@ export async function uploadImage(params: {
     return { ok: false, code: "FILE_TOO_LARGE" };
   }
 
-  let metadata: sharp.Metadata;
+  let converted: { data: Buffer; info: sharp.OutputInfo };
   try {
-    metadata = await sharp(params.buffer, { failOn: "error" }).metadata();
+    const metadata = await sharp(params.buffer, { failOn: "error" }).metadata();
+    if (!metadata.format || !ALLOWED_IMAGE_FORMATS.has(metadata.format)) {
+      return { ok: false, code: "INVALID_IMAGE_TYPE" };
+    }
+    converted = await sharp(params.buffer, { failOn: "error" })
+      .rotate()
+      .resize({ width: maxWidth, withoutEnlargement: true })
+      .webp({ quality: 84 })
+      .toBuffer({ resolveWithObject: true });
   } catch {
     return { ok: false, code: "INVALID_IMAGE_TYPE" };
   }
-
-  if (!metadata.format || !ALLOWED_IMAGE_FORMATS.has(metadata.format)) {
-    return { ok: false, code: "INVALID_IMAGE_TYPE" };
-  }
-
-  const converted = await sharp(params.buffer)
-    .rotate()
-    .resize({ width: maxWidth, withoutEnlargement: true })
-    .webp({ quality: 84 })
-    .toBuffer({ resolveWithObject: true });
 
   const key = `${params.folder}/${Date.now()}-${crypto.randomUUID()}.webp`;
   const stored = await params.storage.putObject({

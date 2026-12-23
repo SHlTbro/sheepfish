@@ -28,18 +28,3 @@ export function createDatabase(connectionString?: string): DatabaseHandle {
     },
   };
 }
-
-const globalForDb = globalThis as {
-  __sheepfishDbHandle?: DatabaseHandle;
-};
-
-export function getDatabaseHandle(): DatabaseHandle {
-  if (!globalForDb.__sheepfishDbHandle) {
-    globalForDb.__sheepfishDbHandle = createDatabase();
-  }
-  return globalForDb.__sheepfishDbHandle;
-}
-
-export function getDb(): Database {
-  return getDatabaseHandle().db;
-}

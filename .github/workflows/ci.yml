@@ -31,7 +31,7 @@ jobs:
       LOCAL_STORAGE_DIR: /tmp/sheepfish-ci-uploads
       ADMIN_BOOTSTRAP_USERNAME: admin
       ADMIN_BOOTSTRAP_PASSWORD: sheepfish-e2e-pass1
-      COOKIE_SECURE: "false"
+      COOKIE_SECURE: "auto"
 
     steps:
       - uses: actions/checkout@v4

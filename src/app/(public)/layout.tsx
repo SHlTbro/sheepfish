@@ -1,5 +1,4 @@
-import { getPublicOwnerProfile } from "@/domain/profile";
-import { getRuntime } from "@/lib/runtime";
+import { getCachedPublicOwnerProfile } from "@/lib/public-profile-cache";
 import { ContactDrawer } from "@/components/public/ContactDrawer";
 
 export const dynamic = "force-dynamic";
@@ -9,8 +8,7 @@ export default async function PublicLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const runtime = await getRuntime();
-  const profile = await getPublicOwnerProfile(runtime.db);
+  const profile = await getCachedPublicOwnerProfile();
 
   return (
     <div className="min-h-dvh pb-24">

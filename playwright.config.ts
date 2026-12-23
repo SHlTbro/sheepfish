@@ -1,8 +1,18 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
 const port = Number(process.env.PLAYWRIGHT_PORT ?? 3100);
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${port}`;
-const chromeExecutable = process.env.PLAYWRIGHT_CHROME_PATH;
+const chromeExecutable =
+  process.env.PLAYWRIGHT_CHROME_PATH ??
+  (fs.existsSync("/usr/bin/google-chrome") ? "/usr/bin/google-chrome" : undefined);
+const e2eDatabaseUrl =
+  process.env.DATABASE_URL ??
+  "postgresql://sheepfish:sheepfish@127.0.0.1:5432/sheepfish_test";
+const e2eUploadsDir =
+  process.env.LOCAL_STORAGE_DIR ?? path.join(os.tmpdir(), "sheepfish-playwright-uploads");
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -44,5 +54,15 @@ export default defineConfig({
         url: `${baseURL}/api/health`,
         reuseExistingServer: !process.env.CI,
         timeout: 60_000,
+        env: {
+          ...process.env,
+          DATABASE_URL: e2eDatabaseUrl,
+          STORAGE_DRIVER: "local",
+          LOCAL_STORAGE_DIR: e2eUploadsDir,
+          ADMIN_BOOTSTRAP_USERNAME: process.env.ADMIN_BOOTSTRAP_USERNAME ?? "admin",
+          ADMIN_BOOTSTRAP_PASSWORD:
+            process.env.ADMIN_BOOTSTRAP_PASSWORD ?? "sheepfish-e2e-pass1",
+          COOKIE_SECURE: "auto",
+        },
       },
 });

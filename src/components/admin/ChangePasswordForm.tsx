@@ -2,31 +2,37 @@
 
 import { useState, type FormEvent } from "react";
 import { CheckCircle2, KeyRound, Loader2 } from "lucide-react";
+import { z } from "zod";
+
+const MIN_PASSWORD_LENGTH = 8;
+const apiErrorSchema = z.object({ error: z.string().optional() });
+
+type SubmitStatus =
+  | { kind: "idle" }
+  | { kind: "submitting" }
+  | { kind: "error"; message: string }
+  | { kind: "success"; message: string };
 
 export function ChangePasswordForm() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [status, setStatus] = useState<SubmitStatus>({ kind: "idle" });
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting) return;
-    setError(null);
-    setSuccess(null);
+    if (status.kind === "submitting") return;
 
-    if (newPassword.length < 8) {
-      setError("新密码长度至少为 8 位");
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      setStatus({ kind: "error", message: `新密码长度至少为 ${MIN_PASSWORD_LENGTH} 位` });
       return;
     }
     if (newPassword !== confirmPassword) {
-      setError("两次输入的新密码不一致");
+      setStatus({ kind: "error", message: "两次输入的新密码不一致" });
       return;
     }
 
-    setSubmitting(true);
+    setStatus({ kind: "submitting" });
     try {
       const response = await fetch("/api/admin/auth/password", {
         method: "POST",
@@ -34,20 +40,24 @@ export function ChangePasswordForm() {
         body: JSON.stringify({ currentPassword, newPassword }),
       });
 
-      const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+      const parsed = apiErrorSchema.safeParse(await response.json().catch(() => null));
       if (!response.ok) {
-        setError(payload?.error ?? "修改密码失败，请稍后重试");
+        setStatus({
+          kind: "error",
+          message: parsed.success && parsed.data.error ? parsed.data.error : "修改密码失败，请稍后重试",
+        });
         return;
       }
 
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      setSuccess("密码已修改，此前签发的所有旧登录会话已立即失效");
+      setStatus({
+        kind: "success",
+        message: "密码已修改，此前签发的所有旧登录会话已立即失效",
+      });
     } catch {
-      setError("网络异常，修改密码失败");
-    } finally {
-      setSubmitting(false);
+      setStatus({ kind: "error", message: "网络异常，修改密码失败" });
     }
   }
 
@@ -75,7 +85,7 @@ export function ChangePasswordForm() {
 
       <div>
         <label htmlFor="new-password" className="block text-xs font-semibold text-[var(--ink)]">
-          新密码（至少 8 位）
+          新密码（至少 {MIN_PASSWORD_LENGTH} 位）
         </label>
         <input
           id="new-password"
@@ -105,34 +115,34 @@ export function ChangePasswordForm() {
         />
       </div>
 
-      {error ? (
+      {status.kind === "error" ? (
         <div
           role="alert"
           data-testid="password-error"
           className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700"
         >
-          {error}
+          {status.message}
         </div>
       ) : null}
 
-      {success ? (
+      {status.kind === "success" ? (
         <div
           role="status"
           data-testid="password-success"
           className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-700"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{success}</span>
+          <span>{status.message}</span>
         </div>
       ) : null}
 
       <button
         type="submit"
-        disabled={submitting}
+        disabled={status.kind === "submitting"}
         data-testid="password-submit"
         className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-sm font-semibold text-white transition hover:bg-[var(--accent-strong)] disabled:opacity-60 sm:w-auto"
       >
-        {submitting ? (
+        {status.kind === "submitting" ? (
           <>
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             <span>提交中...</span>

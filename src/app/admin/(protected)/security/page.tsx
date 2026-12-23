@@ -1,8 +1,11 @@
+import { requireAdminPage } from "@/lib/admin-auth";
 import { ChangePasswordForm } from "@/components/admin/ChangePasswordForm";
 
 export const dynamic = "force-dynamic";
 
-export default function AdminSecurityPage() {
+export default async function AdminSecurityPage() {
+  await requireAdminPage();
+
   return (
     <div className="space-y-6">
       <div>

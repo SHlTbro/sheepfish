@@ -1,6 +1,9 @@
 import path from "node:path";
 import { z } from "zod";
 
+const cookieSecureSchema = z.enum(["auto", "true", "false"]).default("auto");
+const storageDriverSchema = z.enum(["local", "s3"]).default("local");
+
 const baseEnvSchema = z.object({
   DATABASE_URL: z
     .string()
@@ -9,23 +12,22 @@ const baseEnvSchema = z.object({
   ADMIN_BOOTSTRAP_USERNAME: z.string().trim().min(1).default("admin"),
   ADMIN_BOOTSTRAP_PASSWORD: z
     .string()
-    .min(8, "ADMIN_BOOTSTRAP_PASSWORD must be at least 8 characters")
-    .default("sheepfish-dev-admin"),
-  COOKIE_SECURE: z
-    .enum(["true", "false"])
     .optional()
-    .transform((v) => v === "true"),
+    .transform((v) => (v && v.length > 0 ? v : undefined))
+    .refine(
+      (v) => v === undefined || v.length >= 8,
+      "ADMIN_BOOTSTRAP_PASSWORD must be at least 8 characters when set"
+    ),
+  COOKIE_SECURE: cookieSecureSchema,
   SESSION_COOKIE_NAME: z.string().min(1).default("sheepfish_admin_session"),
   SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(14),
 });
 
 const localStorageEnvSchema = z.object({
-  STORAGE_DRIVER: z.literal("local").default("local"),
   LOCAL_STORAGE_DIR: z.string().min(1).default("./uploads"),
 });
 
 const s3StorageEnvSchema = z.object({
-  STORAGE_DRIVER: z.literal("s3"),
   S3_ENDPOINT: z.string().url(),
   S3_REGION: z.string().min(1).default("auto"),
   S3_BUCKET: z.string().min(1),
@@ -37,6 +39,8 @@ const s3StorageEnvSchema = z.object({
     .optional()
     .transform((v) => v === "true"),
 });
+
+export type CookieSecureMode = z.infer<typeof cookieSecureSchema>;
 
 export type StorageConfig =
   | {
@@ -57,8 +61,8 @@ export type StorageConfig =
 export interface AppEnv {
   databaseUrl: string;
   adminBootstrapUsername: string;
-  adminBootstrapPassword: string;
-  cookieSecure: boolean;
+  adminBootstrapPassword: string | undefined;
+  cookieSecureMode: CookieSecureMode;
   sessionCookieName: string;
   sessionTtlDays: number;
   storage: StorageConfig;
@@ -66,7 +70,7 @@ export interface AppEnv {
 
 export function parseEnv(raw: Record<string, string | undefined> = process.env): AppEnv {
   const base = baseEnvSchema.parse(raw);
-  const driver = raw.STORAGE_DRIVER ?? "local";
+  const driver = storageDriverSchema.parse(raw.STORAGE_DRIVER);
 
   let storage: StorageConfig;
   if (driver === "s3") {
@@ -83,7 +87,6 @@ export function parseEnv(raw: Record<string, string | undefined> = process.env):
     };
   } else {
     const local = localStorageEnvSchema.parse({
-      STORAGE_DRIVER: "local",
       LOCAL_STORAGE_DIR: raw.LOCAL_STORAGE_DIR,
     });
     storage = {
@@ -96,7 +99,7 @@ export function parseEnv(raw: Record<string, string | undefined> = process.env):
     databaseUrl: base.DATABASE_URL,
     adminBootstrapUsername: base.ADMIN_BOOTSTRAP_USERNAME,
     adminBootstrapPassword: base.ADMIN_BOOTSTRAP_PASSWORD,
-    cookieSecure: base.COOKIE_SECURE,
+    cookieSecureMode: base.COOKIE_SECURE,
     sessionCookieName: base.SESSION_COOKIE_NAME,
     sessionTtlDays: base.SESSION_TTL_DAYS,
     storage,

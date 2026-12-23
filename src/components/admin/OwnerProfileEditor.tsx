@@ -3,11 +3,46 @@
 import { useState, type ChangeEvent, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, ImageUp, Loader2, Save } from "lucide-react";
+import { z } from "zod";
 import type { AdminOwnerProfile, ProfileImageSlot } from "@/domain/profile";
 
+type SerializableAdminProfile = Omit<AdminOwnerProfile, "updatedAt">;
+
 interface OwnerProfileEditorProps {
-  initialProfile: Omit<AdminOwnerProfile, "updatedAt">;
+  initialProfile: SerializableAdminProfile;
 }
+
+const serializableProfileSchema = z.object({
+  displayName: z.string(),
+  douyinHandle: z.string(),
+  avatarUrl: z.string().nullable(),
+  announcement: z.string().nullable(),
+  qqNumber: z.string(),
+  wechatId: z.string(),
+  qqQrUrl: z.string().nullable(),
+  wechatQrUrl: z.string().nullable(),
+  avatarObjectKey: z.string().nullable(),
+  qqQrObjectKey: z.string().nullable(),
+  wechatQrObjectKey: z.string().nullable(),
+  defaultWatermarkText: z.string(),
+});
+
+const profileResponseSchema = z.object({
+  error: z.string().optional(),
+  profile: serializableProfileSchema.optional(),
+});
+
+type SaveStatus =
+  | { kind: "idle" }
+  | { kind: "saving" }
+  | { kind: "error"; message: string }
+  | { kind: "success"; message: string };
+
+type SlotStatus =
+  | { kind: "idle" }
+  | { kind: "uploading" }
+  | { kind: "error"; message: string }
+  | { kind: "success"; message: string };
 
 interface ImageSlotConfig {
   slot: ProfileImageSlot;
@@ -37,81 +72,87 @@ const IMAGE_SLOTS: readonly ImageSlotConfig[] = [
   },
 ];
 
+async function readProfileResponse(response: Response): Promise<
+  | { ok: true; profile: SerializableAdminProfile }
+  | { ok: false; error: string }
+> {
+  const parsed = profileResponseSchema.safeParse(await response.json().catch(() => null));
+  if (!response.ok || !parsed.success || !parsed.data.profile) {
+    return {
+      ok: false,
+      error:
+        parsed.success && parsed.data.error
+          ? parsed.data.error
+          : "操作失败，请检查内容后重试",
+    };
+  }
+  return { ok: true, profile: parsed.data.profile };
+}
+
 export function OwnerProfileEditor({ initialProfile }: OwnerProfileEditorProps) {
   const router = useRouter();
-  const [profile, setProfile] = useState(initialProfile);
-  const [displayName, setDisplayName] = useState(initialProfile.displayName);
-  const [douyinHandle, setDouyinHandle] = useState(initialProfile.douyinHandle);
-  const [announcement, setAnnouncement] = useState(initialProfile.announcement ?? "");
-  const [qqNumber, setQqNumber] = useState(initialProfile.qqNumber);
-  const [wechatId, setWechatId] = useState(initialProfile.wechatId);
-  const [defaultWatermarkText, setDefaultWatermarkText] = useState(
-    initialProfile.defaultWatermarkText
-  );
+  const [form, setForm] = useState({
+    displayName: initialProfile.displayName,
+    douyinHandle: initialProfile.douyinHandle,
+    announcement: initialProfile.announcement ?? "",
+    qqNumber: initialProfile.qqNumber,
+    wechatId: initialProfile.wechatId,
+    defaultWatermarkText: initialProfile.defaultWatermarkText,
+  });
+  const [imageUrls, setImageUrls] = useState({
+    avatarUrl: initialProfile.avatarUrl,
+    qqQrUrl: initialProfile.qqQrUrl,
+    wechatQrUrl: initialProfile.wechatQrUrl,
+  });
 
-  const [saving, setSaving] = useState(false);
-  const [saveMessage, setSaveMessage] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>({ kind: "idle" });
+  const [slotStatus, setSlotStatus] = useState<Record<ProfileImageSlot, SlotStatus>>({
+    avatar: { kind: "idle" },
+    wechatQr: { kind: "idle" },
+    qqQr: { kind: "idle" },
+  });
 
-  const [uploadingSlot, setUploadingSlot] = useState<ProfileImageSlot | null>(null);
-  const [slotErrors, setSlotErrors] = useState<Partial<Record<ProfileImageSlot, string>>>({});
-  const [slotSuccess, setSlotSuccess] = useState<Partial<Record<ProfileImageSlot, string>>>({});
+  const isAnySlotUploading = Object.values(slotStatus).some((s) => s.kind === "uploading");
 
   async function handleSaveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving) return;
-    setSaving(true);
-    setSaveMessage(null);
-    setSaveError(null);
+    if (saveStatus.kind === "saving") return;
+    setSaveStatus({ kind: "saving" });
 
     try {
       const response = await fetch("/api/admin/profile", {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          displayName,
-          douyinHandle,
-          announcement,
-          qqNumber,
-          wechatId,
-          defaultWatermarkText,
-        }),
+        body: JSON.stringify(form),
       });
 
-      const payload = (await response.json().catch(() => null)) as {
-        error?: string;
-        profile?: Omit<AdminOwnerProfile, "updatedAt">;
-      } | null;
-
-      if (!response.ok || !payload?.profile) {
-        setSaveError(payload?.error ?? "保存失败，请检查填写内容");
+      const result = await readProfileResponse(response);
+      if (!result.ok) {
+        setSaveStatus({ kind: "error", message: result.error });
         return;
       }
 
-      setProfile(payload.profile);
-      setDisplayName(payload.profile.displayName);
-      setDouyinHandle(payload.profile.douyinHandle);
-      setAnnouncement(payload.profile.announcement ?? "");
-      setQqNumber(payload.profile.qqNumber);
-      setWechatId(payload.profile.wechatId);
-      setDefaultWatermarkText(payload.profile.defaultWatermarkText);
-      setSaveMessage("名片与联系方式已保存并同步到前台");
+      setForm({
+        displayName: result.profile.displayName,
+        douyinHandle: result.profile.douyinHandle,
+        announcement: result.profile.announcement ?? "",
+        qqNumber: result.profile.qqNumber,
+        wechatId: result.profile.wechatId,
+        defaultWatermarkText: result.profile.defaultWatermarkText,
+      });
+      setSaveStatus({ kind: "success", message: "名片与联系方式已保存并同步到前台" });
       router.refresh();
     } catch {
-      setSaveError("网络异常，未能保存更改");
-    } finally {
-      setSaving(false);
+      setSaveStatus({ kind: "error", message: "网络异常，未能保存更改" });
     }
   }
 
   async function handleImageUpload(slot: ProfileImageSlot, event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || uploadingSlot !== null) return;
+    if (!file || isAnySlotUploading) return;
 
-    setUploadingSlot(slot);
-    setSlotErrors((prev) => ({ ...prev, [slot]: undefined }));
-    setSlotSuccess((prev) => ({ ...prev, [slot]: undefined }));
+    setSlotStatus((prev) => ({ ...prev, [slot]: { kind: "uploading" } }));
 
     try {
       const formData = new FormData();
@@ -123,26 +164,30 @@ export function OwnerProfileEditor({ initialProfile }: OwnerProfileEditorProps) 
         body: formData,
       });
 
-      const payload = (await response.json().catch(() => null)) as {
-        error?: string;
-        profile?: Omit<AdminOwnerProfile, "updatedAt">;
-      } | null;
-
-      if (!response.ok || !payload?.profile) {
-        setSlotErrors((prev) => ({
+      const result = await readProfileResponse(response);
+      if (!result.ok) {
+        setSlotStatus((prev) => ({
           ...prev,
-          [slot]: payload?.error ?? "上传失败，请更换真实图片文件重试",
+          [slot]: { kind: "error", message: result.error },
         }));
         return;
       }
 
-      setProfile(payload.profile);
-      setSlotSuccess((prev) => ({ ...prev, [slot]: "已压缩为 WebP 并保存" }));
+      setImageUrls({
+        avatarUrl: result.profile.avatarUrl,
+        qqQrUrl: result.profile.qqQrUrl,
+        wechatQrUrl: result.profile.wechatQrUrl,
+      });
+      setSlotStatus((prev) => ({
+        ...prev,
+        [slot]: { kind: "success", message: "已压缩为 WebP 并保存" },
+      }));
       router.refresh();
     } catch {
-      setSlotErrors((prev) => ({ ...prev, [slot]: "网络异常，上传中断" }));
-    } finally {
-      setUploadingSlot(null);
+      setSlotStatus((prev) => ({
+        ...prev,
+        [slot]: { kind: "error", message: "网络异常，上传中断" },
+      }));
     }
   }
 
@@ -157,6 +202,7 @@ export function OwnerProfileEditor({ initialProfile }: OwnerProfileEditorProps) 
 
       <form
         onSubmit={handleSaveProfile}
+        noValidate
         className="space-y-5 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xs sm:p-6"
       >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -170,8 +216,8 @@ export function OwnerProfileEditor({ initialProfile }: OwnerProfileEditorProps) 
               type="text"
               required
               maxLength={60}
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
+              value={form.displayName}
+              onChange={(e) => setForm((prev) => ({ ...prev, displayName: e.target.value }))}
               className="mt-1.5 block min-h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--canvas)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-white"
             />
           </div>
@@ -185,8 +231,8 @@ export function OwnerProfileEditor({ initialProfile }: OwnerProfileEditorProps) 
               name="douyinHandle"
               type="text"
               maxLength={60}
-              value={douyinHandle}
-              onChange={(e) => setDouyinHandle(e.target.value)}
+              value={form.douyinHandle}
+              onChange={(e) => setForm((prev) => ({ ...prev, douyinHandle: e.target.value }))}
               placeholder="例如：@sheepfish_cos"
               className="mt-1.5 block min-h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--canvas)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-white"
             />
@@ -202,8 +248,8 @@ export function OwnerProfileEditor({ initialProfile }: OwnerProfileEditorProps) 
             name="announcement"
             rows={3}
             maxLength={300}
-            value={announcement}
-            onChange={(e) => setAnnouncement(e.target.value)}
+            value={form.announcement}
+            onChange={(e) => setForm((prev) => ({ ...prev, announcement: e.target.value }))}
             placeholder="例如：五一漫展档期开放预约中，租前请先看租衣与打包规则～"
             className="mt-1.5 block w-full rounded-xl border border-[var(--border)] bg-[var(--canvas)] px-3.5 py-2.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-white"
           />
@@ -219,8 +265,8 @@ export function OwnerProfileEditor({ initialProfile }: OwnerProfileEditorProps) 
               name="wechatId"
               type="text"
               maxLength={60}
-              value={wechatId}
-              onChange={(e) => setWechatId(e.target.value)}
+              value={form.wechatId}
+              onChange={(e) => setForm((prev) => ({ ...prev, wechatId: e.target.value }))}
               placeholder="输入个人微信号"
               className="mt-1.5 block min-h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--canvas)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-white"
             />
@@ -235,8 +281,8 @@ export function OwnerProfileEditor({ initialProfile }: OwnerProfileEditorProps) 
               name="qqNumber"
               type="text"
               maxLength={40}
-              value={qqNumber}
-              onChange={(e) => setQqNumber(e.target.value)}
+              value={form.qqNumber}
+              onChange={(e) => setForm((prev) => ({ ...prev, qqNumber: e.target.value }))}
               placeholder="输入个人 QQ 号"
               className="mt-1.5 block min-h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--canvas)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-white"
             />
@@ -252,41 +298,43 @@ export function OwnerProfileEditor({ initialProfile }: OwnerProfileEditorProps) 
             name="defaultWatermarkText"
             type="text"
             maxLength={80}
-            value={defaultWatermarkText}
-            onChange={(e) => setDefaultWatermarkText(e.target.value)}
+            value={form.defaultWatermarkText}
+            onChange={(e) =>
+              setForm((prev) => ({ ...prev, defaultWatermarkText: e.target.value }))
+            }
             placeholder="例如：抖音 @sheepfish_cos 实拍"
             className="mt-1.5 block min-h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--canvas)] px-3.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-white"
           />
         </div>
 
-        {saveError ? (
+        {saveStatus.kind === "error" ? (
           <div
             role="alert"
             data-testid="profile-save-error"
             className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700"
           >
-            {saveError}
+            {saveStatus.message}
           </div>
         ) : null}
 
-        {saveMessage ? (
+        {saveStatus.kind === "success" ? (
           <div
             role="status"
             data-testid="profile-save-success"
             className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-700"
           >
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{saveMessage}</span>
+            <span>{saveStatus.message}</span>
           </div>
         ) : null}
 
         <button
           type="submit"
-          disabled={saving}
+          disabled={saveStatus.kind === "saving"}
           data-testid="profile-save-button"
           className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-sm font-semibold text-white transition hover:bg-[var(--accent-strong)] disabled:opacity-60 sm:w-auto"
         >
-          {saving ? (
+          {saveStatus.kind === "saving" ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               <span>保存中...</span>
@@ -304,10 +352,8 @@ export function OwnerProfileEditor({ initialProfile }: OwnerProfileEditorProps) 
         <h2 className="text-base font-bold text-[var(--ink)]">头像与联系二维码图片</h2>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           {IMAGE_SLOTS.map((item) => {
-            const currentUrl = profile[item.urlField];
-            const isUploading = uploadingSlot === item.slot;
-            const errMsg = slotErrors[item.slot];
-            const okMsg = slotSuccess[item.slot];
+            const currentUrl = imageUrls[item.urlField];
+            const state = slotStatus[item.slot];
             return (
               <div
                 key={item.slot}
@@ -333,7 +379,7 @@ export function OwnerProfileEditor({ initialProfile }: OwnerProfileEditorProps) 
 
                 <div className="mt-3 space-y-2">
                   <label className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--canvas)] px-3 text-xs font-semibold text-[var(--ink)] transition hover:border-[var(--accent)] hover:text-[var(--accent-strong)]">
-                    {isUploading ? (
+                    {state.kind === "uploading" ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                         <span>上传压缩中...</span>
@@ -347,30 +393,30 @@ export function OwnerProfileEditor({ initialProfile }: OwnerProfileEditorProps) 
                     <input
                       type="file"
                       accept="image/*"
-                      disabled={uploadingSlot !== null}
+                      disabled={isAnySlotUploading}
                       data-testid={`upload-${item.slot}`}
                       onChange={(e) => handleImageUpload(item.slot, e)}
                       className="sr-only"
                     />
                   </label>
 
-                  {errMsg ? (
+                  {state.kind === "error" ? (
                     <p
                       role="alert"
                       data-testid={`error-${item.slot}`}
                       className="text-xs font-medium text-rose-700"
                     >
-                      {errMsg}
+                      {state.message}
                     </p>
                   ) : null}
 
-                  {okMsg ? (
+                  {state.kind === "success" ? (
                     <p
                       role="status"
                       data-testid={`success-${item.slot}`}
                       className="text-xs font-medium text-emerald-700"
                     >
-                      {okMsg}
+                      {state.message}
                     </p>
                   ) : null}
                 </div>

@@ -3,19 +3,25 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, LockKeyhole } from "lucide-react";
+import { z } from "zod";
+
+const apiErrorSchema = z.object({ error: z.string().optional() });
+
+type FormStatus =
+  | { kind: "idle" }
+  | { kind: "submitting" }
+  | { kind: "error"; message: string };
 
 export function LoginForm() {
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<FormStatus>({ kind: "idle" });
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting) return;
-    setError(null);
-    setSubmitting(true);
+    if (status.kind === "submitting") return;
+    setStatus({ kind: "submitting" });
 
     try {
       const response = await fetch("/api/admin/auth/login", {
@@ -24,18 +30,19 @@ export function LoginForm() {
         body: JSON.stringify({ username, password }),
       });
 
-      const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+      const parsed = apiErrorSchema.safeParse(await response.json().catch(() => null));
       if (!response.ok) {
-        setError(payload?.error ?? "登录失败，请检查账号或密码");
+        setStatus({
+          kind: "error",
+          message: parsed.success && parsed.data.error ? parsed.data.error : "登录失败，请检查账号或密码",
+        });
         return;
       }
 
       router.replace("/admin");
       router.refresh();
     } catch {
-      setError("网络连接异常，请稍后重试");
-    } finally {
-      setSubmitting(false);
+      setStatus({ kind: "error", message: "网络连接异常，请稍后重试" });
     }
   }
 
@@ -75,23 +82,23 @@ export function LoginForm() {
         />
       </div>
 
-      {error ? (
+      {status.kind === "error" ? (
         <div
           role="alert"
           data-testid="login-error"
           className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700"
         >
-          {error}
+          {status.message}
         </div>
       ) : null}
 
       <button
         type="submit"
-        disabled={submitting}
+        disabled={status.kind === "submitting"}
         data-testid="login-submit"
         className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--accent-strong)] disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {submitting ? (
+        {status.kind === "submitting" ? (
           <>
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             <span>登录中...</span>

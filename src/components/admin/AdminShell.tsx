@@ -25,14 +25,22 @@ export function AdminShell({ username, children }: AdminShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
 
   async function handleLogout() {
     if (loggingOut) return;
     setLoggingOut(true);
+    setLogoutError(null);
     try {
-      await fetch("/api/admin/auth/logout", { method: "POST" });
+      const response = await fetch("/api/admin/auth/logout", { method: "POST" });
+      if (!response.ok) {
+        setLogoutError("退出登录失败，请稍后重试");
+        return;
+      }
       router.replace("/admin/login");
       router.refresh();
+    } catch {
+      setLogoutError("网络异常，退出登录失败");
     } finally {
       setLoggingOut(false);
     }
@@ -103,14 +111,24 @@ export function AdminShell({ username, children }: AdminShellProps) {
           </div>
           <Link
             href="/"
-            className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 text-xs font-medium text-[var(--ink)]"
+            className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 text-xs font-medium text-[var(--ink)]"
           >
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
             <span>前台</span>
           </Link>
         </header>
 
-        <main className="mx-auto w-full max-w-3xl px-4 py-5 sm:px-6 sm:py-8">{children}</main>
+        <main className="mx-auto w-full max-w-3xl px-4 py-5 sm:px-6 sm:py-8">
+          {logoutError ? (
+            <div
+              role="alert"
+              className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700"
+            >
+              {logoutError}
+            </div>
+          ) : null}
+          {children}
+        </main>
       </div>
 
       <nav

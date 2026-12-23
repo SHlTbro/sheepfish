@@ -28,7 +28,8 @@ Mobile Browser (Douyin / WeChat / QQ WebView) & Desktop Admin
    - Mobile-first Lookbook UI (`390x844` baseline), pagination + filters (IP/series, character search, size, recently available) built for 100+ Costumes.
    - Always-accessible floating Owner Contact drawer (QQ/WeChat QR code long-press + one-click copy ID + optional one-click copy current Costume name). No forced pre-contact gate.
 2. **Admin Workbench (`/admin/**`)**
-   - Single-owner credential auth (Node `crypto.scrypt` salted hash + timing-safe verify + DB-backed revocable session tokens in `HttpOnly`, `SameSite=Lax` cookies + password rotation revoking all prior sessions).
+   - Single-owner credential auth (Node `crypto.scrypt` salted hash + timing-safe verify + DB-backed revocable session tokens in `HttpOnly`, `SameSite=Lax`, auto-HTTPS `Secure` cookies + `FOR UPDATE`-serialized password rotation revoking all prior sessions).
+   - Defense-in-depth route protection: every protected page (`/admin`, `/admin/security`, and catch-all `/admin/[...slug]`), layout, and API route verifies the DB-backed session directly on the server (blocking unauthenticated visits, unknown subpaths, partial RSC requests, and revoked-session soft navigation without reverse-proxy host drift).
    - Deeply responsive for both mobile phone (`390x844` bottom nav) and desktop (`1280x800` sidebar).
 3. **Domain & Persistence Layer (`src/domain/`, `src/db/`, `src/storage/`)**
    - Deep modules hiding Drizzle/PostgreSQL queries behind explicit domain services (`auth`, `profile`, `media`, `health`; `costume`, `schedule`, `rules` added in subsequent slices).
@@ -42,7 +43,7 @@ Mobile Browser (Douyin / WeChat / QQ WebView) & Desktop Admin
 | `Costume` | Only `published` costumes (title, character, IP, size, pricing, notes, media, checklist, external links, overrides) | All costumes including `draft` / `archived` |
 | `Schedule Block` | **Sanitized projection only**: `{ startDate, endDate }` (`Public Availability Calendar`) | Full record: `occupancyType`, `renterLabel`, `rentalStatus`, `notes`, timestamps |
 | `Owner Profile` | Display info, announcement, QQ/WeChat IDs & QR URLs, Douyin handle | Editable fields + watermark config (never exposes password hash or session tokens) |
-| Secrets / Env | **Forbidden** in client bundles and public responses | Server-only (`DATABASE_URL`, `SESSION_SECRET`, `S3_*`) |
+| Secrets / Env | **Forbidden** in client bundles and public responses | Server-only (`DATABASE_URL`, `ADMIN_BOOTSTRAP_PASSWORD`, `S3_*`) |
 
 ## 4. Media & Watermark Pipeline
 

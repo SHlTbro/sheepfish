@@ -1,11 +1,11 @@
 import path from "node:path";
 import sharp from "sharp";
-import { sql } from "drizzle-orm";
 import { expect, test } from "@playwright/test";
 import { createDatabase } from "@/db";
 import { runMigrations } from "@/db/migrate";
 import { ensureBootstrapAdmin } from "@/domain/auth";
 import { ensureDefaultProfile } from "@/domain/profile";
+import { truncateSlice1Tables } from "../integration/helpers/test-env";
 
 const E2E_DATABASE_URL =
   process.env.DATABASE_URL ??
@@ -19,9 +19,7 @@ async function resetE2eDatabase() {
   const handle = createDatabase(E2E_DATABASE_URL);
   try {
     await runMigrations(handle.db);
-    await handle.db.execute(
-      sql`TRUNCATE TABLE admin_sessions, admin_users, owner_profile RESTART IDENTITY CASCADE`
-    );
+    await truncateSlice1Tables(handle.db);
     await ensureBootstrapAdmin({
       db: handle.db,
       username: ADMIN_USER,
@@ -46,7 +44,7 @@ test.describe("Slice 1 end-to-end real-browser probe", () => {
     await resetE2eDatabase();
   });
 
-  test("enforces auth, persists Owner Profile & WebP uploads across reload, serves sanitized Lookbook, and revokes old sessions on password change", async ({
+  test("enforces auth (including RSC and soft-nav), persists Owner Profile & WebP uploads across reload, wraps long mobile announcements, and revokes old sessions on password change", async ({
     browser,
     page,
     baseURL,
@@ -70,8 +68,10 @@ test.describe("Slice 1 end-to-end real-browser probe", () => {
 
     const isMobileProject = testInfo.project.name.includes("mobile");
 
-    // 1. Unauthenticated /admin redirects to /admin/login
+    // 1. Unauthenticated /admin and unknown /admin/anything redirect to /admin/login
     await page.goto("/admin");
+    await expect(page).toHaveURL(/\/admin\/login$/);
+    await page.goto("/admin/unknown-subpath");
     await expect(page).toHaveURL(/\/admin\/login$/);
 
     // 2. Invalid credentials show clear Chinese error without fake redirect
@@ -86,11 +86,13 @@ test.describe("Slice 1 end-to-end real-browser probe", () => {
     await page.getByTestId("login-submit").click();
     await expect(page).toHaveURL(/\/admin$/);
 
-    // 4. Edit Owner Profile text fields & save
+    // 4. Edit Owner Profile including a long Douyin URL in announcement & save
     const secretWatermark = "INTERNAL_WM_DO_NOT_LEAK_991";
+    const longAnnouncement =
+      "五一漫展档期开放，详情见抖音主页：https://www.douyin.com/user/MS4wLjABAAAA_example_long_profile_token_1234567890";
     await page.getByLabel(/博主展示昵称/).fill("羊鱼私藏次元衣橱");
     await page.getByLabel(/抖音账号/).fill("@sheepfish_cos");
-    await page.getByLabel(/首页置顶公告/).fill("五一漫展档期开放，拍前请先看规则");
+    await page.getByLabel(/首页置顶公告/).fill(longAnnouncement);
     await page.getByLabel(/微信号/).fill("sheepfish_wx_88");
     await page.getByLabel(/QQ 号/).fill("1008610010");
     await page.getByLabel(/默认防盗水印文案/).fill(secretWatermark);
@@ -147,7 +149,7 @@ test.describe("Slice 1 end-to-end real-browser probe", () => {
       await page.screenshot({ path: path.join(EVIDENCE_DIR, "desktop-admin.png"), fullPage: true });
     }
 
-    // 7. Open fresh anonymous browser context at same viewport to verify public Lookbook & sanitization
+    // 7. Open fresh anonymous browser context at same viewport to verify public Lookbook, RSC guard, & mobile layout
     const anonContext = await browser.newContext({
       viewport: page.viewportSize() ?? { width: 390, height: 844 },
       baseURL,
@@ -165,17 +167,59 @@ test.describe("Slice 1 end-to-end real-browser probe", () => {
     });
 
     try {
+      // Unauthenticated partial RSC request must NEVER leak AdminOwnerProfile
+      const rscProbe = await anonPage.request.get("/admin", {
+        maxRedirects: 0,
+        headers: {
+          RSC: "1",
+          "Next-Router-State-Tree": encodeURIComponent(
+            JSON.stringify([
+              "",
+              {
+                children: [
+                  "admin",
+                  {
+                    children: [
+                      "(protected)",
+                      { children: ["security", { children: ["__PAGE__", {}] }] },
+                    ],
+                  },
+                ],
+              },
+            ])
+          ),
+        },
+      });
+      const rscBody = await rscProbe.text();
+      expect(rscBody).toContain("NEXT_REDIRECT");
+      expect(rscBody).toContain("/admin/login");
+      expect(rscBody).not.toContain(secretWatermark);
+      expect(rscBody).not.toContain("avatarObjectKey");
+
       await anonPage.goto("/");
       await expect(anonPage.getByTestId("owner-display-name")).toHaveText("羊鱼私藏次元衣橱");
       await expect(anonPage.getByTestId("owner-douyin-handle")).toContainText("@sheepfish_cos");
       await expect(anonPage.getByTestId("owner-announcement")).toContainText("五一漫展档期开放");
       await expect(anonPage.getByTestId("wardrobe-empty-state")).toBeVisible();
 
-      // Zero horizontal overflow check
-      const overflowPx = await anonPage.evaluate(
-        () => document.documentElement.scrollWidth - window.innerWidth
-      );
-      expect(overflowPx).toBeLessThanOrEqual(1);
+      // Zero real horizontal overflow (without overflow-x: hidden masking) & announcement text fits inside card
+      const layoutMetrics = await anonPage.evaluate(() => {
+        const vw = window.innerWidth;
+        const docScroll = document.documentElement.scrollWidth;
+        const annBox = document.querySelector('[data-testid="owner-announcement"]');
+        const annP = annBox?.querySelector("p");
+        const loginLink = document.querySelector('[data-testid="footer-admin-link"]');
+        return {
+          vw,
+          docScroll,
+          annBoxRight: annBox?.getBoundingClientRect().right ?? 0,
+          annPRight: annP?.getBoundingClientRect().right ?? 0,
+          loginLinkRight: loginLink?.getBoundingClientRect().right ?? 0,
+        };
+      });
+      expect(layoutMetrics.docScroll).toBeLessThanOrEqual(layoutMetrics.vw + 1);
+      expect(layoutMetrics.annPRight).toBeLessThanOrEqual(layoutMetrics.annBoxRight + 1);
+      expect(layoutMetrics.loginLinkRight).toBeLessThanOrEqual(layoutMetrics.vw + 1);
 
       // Avatar image actually loaded from storage
       const publicAvatarLoaded = await anonPage
@@ -233,7 +277,7 @@ test.describe("Slice 1 end-to-end real-browser probe", () => {
       await anonContext.close();
     }
 
-    // 8. Second admin session gets invalidated immediately when password changes
+    // 8. Second admin session is immediately kicked on BOTH API and soft-nav click when password changes
     const secondAdminContext = await browser.newContext({
       viewport: page.viewportSize() ?? { width: 1280, height: 800 },
       baseURL,
@@ -245,6 +289,8 @@ test.describe("Slice 1 end-to-end real-browser probe", () => {
       await secondAdminPage.getByLabel("密码").fill(INITIAL_PASSWORD);
       await secondAdminPage.getByTestId("login-submit").click();
       await expect(secondAdminPage).toHaveURL(/\/admin$/);
+      await secondAdminPage.goto("/admin/security");
+      await expect(secondAdminPage).toHaveURL(/\/admin\/security$/);
 
       // Session A changes password
       await page.goto("/admin/security");
@@ -254,11 +300,13 @@ test.describe("Slice 1 end-to-end real-browser probe", () => {
       await page.getByTestId("password-submit").click();
       await expect(page.getByTestId("password-success")).toBeVisible();
 
-      // Session B must now be revoked immediately
+      // Session B must be rejected on API AND redirected to /admin/login on soft navigation click
       const secondApiCheck = await secondAdminPage.request.get("/api/admin/profile");
       expect(secondApiCheck.status()).toBe(401);
-      await secondAdminPage.reload();
+
+      await secondAdminPage.getByRole("link", { name: "名片与联系" }).first().click();
       await expect(secondAdminPage).toHaveURL(/\/admin\/login$/);
+      expect(await secondAdminPage.content()).not.toContain(secretWatermark);
     } finally {
       await secondAdminContext.close();
     }

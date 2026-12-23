@@ -8,6 +8,8 @@ import {
 } from "@aws-sdk/client-s3";
 import { parseEnv, type StorageConfig } from "@/lib/env";
 
+export type SafeObjectKey = string & { readonly __brand: "SafeObjectKey" };
+
 export interface PutObjectInput {
   key: string;
   body: Buffer;
@@ -15,7 +17,7 @@ export interface PutObjectInput {
 }
 
 export interface PutObjectResult {
-  key: string;
+  key: SafeObjectKey;
   publicUrl: string;
 }
 
@@ -31,19 +33,27 @@ export interface ObjectStorageAdapter {
 }
 
 const SAFE_KEY_SEGMENT = /^[a-zA-Z0-9._-]+$/;
+const MAX_KEY_LENGTH = 255;
+const MAX_SEGMENT_LENGTH = 128;
 
-export function assertSafeObjectKey(key: string): string {
+export function assertSafeObjectKey(key: string): SafeObjectKey {
   const normalized = key.replace(/^\/+/, "");
-  if (!normalized || normalized.includes("\0")) {
+  if (!normalized || normalized.length > MAX_KEY_LENGTH || normalized.includes("\0")) {
     throw new Error("Invalid object key");
   }
   const segments = normalized.split("/");
   for (const segment of segments) {
-    if (!segment || segment === "." || segment === ".." || !SAFE_KEY_SEGMENT.test(segment)) {
+    if (
+      !segment ||
+      segment.length > MAX_SEGMENT_LENGTH ||
+      segment === "." ||
+      segment === ".." ||
+      !SAFE_KEY_SEGMENT.test(segment)
+    ) {
       throw new Error("Invalid object key segment");
     }
   }
-  return normalized;
+  return normalized as SafeObjectKey;
 }
 
 export function inferContentTypeFromKey(key: string): string {
@@ -58,11 +68,35 @@ export function inferContentTypeFromKey(key: string): string {
       return "image/jpeg";
     case ".gif":
       return "image/gif";
-    case ".mp4":
-      return "video/mp4";
     default:
       return "application/octet-stream";
   }
+}
+
+const NOT_FOUND_FS_CODES = new Set(["ENOENT", "EISDIR", "ENOTDIR", "ENAMETOOLONG"]);
+
+function getErrorCode(err: unknown): string | null {
+  if (typeof err === "object" && err !== null && "code" in err && typeof err.code === "string") {
+    return err.code;
+  }
+  return null;
+}
+
+function isS3NotFoundError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  if ("name" in err && (err.name === "NoSuchKey" || err.name === "NotFound")) {
+    return true;
+  }
+  if (
+    "$metadata" in err &&
+    typeof err.$metadata === "object" &&
+    err.$metadata !== null &&
+    "httpStatusCode" in err.$metadata &&
+    err.$metadata.httpStatusCode === 404
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export class LocalDiskStorageAdapter implements ObjectStorageAdapter {
@@ -72,7 +106,7 @@ export class LocalDiskStorageAdapter implements ObjectStorageAdapter {
     this.baseDir = path.resolve(baseDir);
   }
 
-  private resolveSafePath(rawKey: string): { key: string; filePath: string } {
+  private resolveSafePath(rawKey: string): { key: SafeObjectKey; filePath: string } {
     const key = assertSafeObjectKey(rawKey);
     const filePath = path.resolve(this.baseDir, key);
     const relative = path.relative(this.baseDir, filePath);
@@ -97,7 +131,7 @@ export class LocalDiskStorageAdapter implements ObjectStorageAdapter {
     try {
       await fs.unlink(filePath);
     } catch (err: unknown) {
-      if (isNodeErrorWithCode(err, "ENOENT")) {
+      if (getErrorCode(err) === "ENOENT") {
         return;
       }
       throw err;
@@ -105,7 +139,7 @@ export class LocalDiskStorageAdapter implements ObjectStorageAdapter {
   }
 
   async getObject(rawKey: string): Promise<StoredObject | null> {
-    let resolved: { key: string; filePath: string };
+    let resolved: { key: SafeObjectKey; filePath: string };
     try {
       resolved = this.resolveSafePath(rawKey);
     } catch {
@@ -118,7 +152,8 @@ export class LocalDiskStorageAdapter implements ObjectStorageAdapter {
         contentType: inferContentTypeFromKey(resolved.key),
       };
     } catch (err: unknown) {
-      if (isNodeErrorWithCode(err, "ENOENT")) {
+      const code = getErrorCode(err);
+      if (code && NOT_FOUND_FS_CODES.has(code)) {
         return null;
       }
       throw err;
@@ -172,7 +207,7 @@ export class S3StorageAdapter implements ObjectStorageAdapter {
   }
 
   async getObject(rawKey: string): Promise<StoredObject | null> {
-    let key: string;
+    let key: SafeObjectKey;
     try {
       key = assertSafeObjectKey(rawKey);
     } catch {
@@ -193,19 +228,13 @@ export class S3StorageAdapter implements ObjectStorageAdapter {
         body: Buffer.from(bytes),
         contentType: res.ContentType ?? inferContentTypeFromKey(key),
       };
-    } catch {
-      return null;
+    } catch (err: unknown) {
+      if (isS3NotFoundError(err)) {
+        return null;
+      }
+      throw err;
     }
   }
-}
-
-function isNodeErrorWithCode(err: unknown, code: string): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "code" in err &&
-    (err as { code?: unknown }).code === code
-  );
 }
 
 export function createStorageAdapter(config?: StorageConfig): ObjectStorageAdapter {
@@ -220,15 +249,4 @@ export function createStorageAdapter(config?: StorageConfig): ObjectStorageAdapt
       return _exhaustive;
     }
   }
-}
-
-const globalForStorage = globalThis as {
-  __sheepfishStorage?: ObjectStorageAdapter;
-};
-
-export function getStorageAdapter(): ObjectStorageAdapter {
-  if (!globalForStorage.__sheepfishStorage) {
-    globalForStorage.__sheepfishStorage = createStorageAdapter();
-  }
-  return globalForStorage.__sheepfishStorage;
 }

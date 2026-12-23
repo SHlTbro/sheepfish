@@ -9,6 +9,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   await logout({ db: runtime.db, token });
 
   const response = NextResponse.json({ ok: true }, { status: 200 });
-  clearSessionCookie(response, runtime.env);
+  clearSessionCookie({ response, request, env: runtime.env });
   return response;
 }

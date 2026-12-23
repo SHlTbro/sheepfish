@@ -20,7 +20,7 @@ Ensure PostgreSQL 16 is running (`docker compose -f docker-compose.dev.yml up -d
 node .agents/skills/verify-sheepfish/scripts/verify-sheepfish.mjs launch --run-id slice1
 ```
 
-Launch resets `sheepfish_test` via idempotent Drizzle migrations, seeds the bootstrap admin and default `Owner Profile`, starts `npx next start -p <port> -H 127.0.0.1` with a disposable `LOCAL_STORAGE_DIR`, waits until `GET /api/health` returns `200 { status: "ok", database: "connected" }` AND `GET /` returns `200`, and records PID, port, URL, DB, and storage path in `/tmp/sheepfish-verify-<run-id>/state.json`.
+Launch starts `npx next start -p <port> -H 127.0.0.1` against `sheepfish_test` with a disposable `LOCAL_STORAGE_DIR`, triggers idempotent Drizzle migrations and bootstrap admin/profile seeding via first request, waits until `GET /api/health` returns `200 { status: "ok", database: "connected" }` AND `GET /` returns `200`, and records PID, port, URL, DB, and storage path in `/tmp/sheepfish-verify-<run-id>/state.json` (each E2E test resets `sheepfish_test` in its own `beforeEach`).
 
 ## Doctor
 
