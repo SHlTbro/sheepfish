@@ -25,22 +25,23 @@ Mobile Browser (Douyin / WeChat / QQ WebView) & Desktop Admin
 ## 2. Module Boundaries
 
 1. **Public Wardrobe Surface (`/`, `/costumes/[slug]`, `/rules`, `/packing`)**
-   - Mobile-first Lookbook UI (`390x844` baseline), pagination + filters (IP/series, character search, size, recently available) built for 100+ Costumes.
-   - Always-accessible floating Owner Contact drawer (QQ/WeChat QR code long-press + one-click copy ID + optional one-click copy current Costume name). No forced pre-contact gate.
+   - Mobile-first Lookbook UI (`390x844` baseline), server-side pagination + URL-synced filters (`q` keyword over character/IP/title, `ip` series, `size` label, `page`) built for 100+ Costumes (`GET /api/public/costumes`, `GET /api/public/costumes/[slug]`).
+   - `/costumes/[slug]` renders pricing summary cards (base rent / deposit / security deposit), multiline freeform notes, and clean reserved slots for Slice 3 media/external links, Slice 4 accessory checklist, and Slice 6 public availability calendar; returns real HTTP `404` for missing, `draft`, or `archived` slugs.
+   - Always-accessible floating Owner Contact drawer (QQ/WeChat QR code long-press + one-click copy ID + optional one-click copy current Costume name via `ContactContext` on detail pages). No forced pre-contact gate.
 2. **Admin Workbench (`/admin/**`)**
    - Single-owner credential auth (Node `crypto.scrypt` salted hash + timing-safe verify + DB-backed revocable session tokens in `HttpOnly`, `SameSite=Lax`, auto-HTTPS `Secure` cookies + `FOR UPDATE`-serialized password rotation revoking all prior sessions).
-   - Defense-in-depth route protection: every protected page (`/admin`, `/admin/security`, and catch-all `/admin/[...slug]`), layout, and API route verifies the DB-backed session directly on the server (blocking unauthenticated visits, unknown subpaths, partial RSC requests, and revoked-session soft navigation without reverse-proxy host drift).
-   - Deeply responsive for both mobile phone (`390x844` bottom nav) and desktop (`1280x800` sidebar).
+   - Defense-in-depth route protection: every protected page (`/admin`, `/admin/costumes`, `/admin/costumes/new`, `/admin/costumes/[id]`, `/admin/security`, and catch-all `/admin/[...slug]`), layout, and API route (`/api/admin/costumes`, `/api/admin/costumes/[id]`, etc.) verifies the DB-backed session directly on the server (blocking unauthenticated visits, unknown subpaths, partial RSC requests, and revoked-session soft navigation without reverse-proxy host drift).
+   - Deeply responsive for both mobile phone (`390x844` 4-tab bottom nav) and desktop (`1280x800` sidebar), with in-app confirmation modals (zero `window.confirm`).
 3. **Domain & Persistence Layer (`src/domain/`, `src/db/`, `src/storage/`)**
-   - Deep modules hiding Drizzle/PostgreSQL queries behind explicit domain services (`auth`, `profile`, `media`, `health`; `costume`, `schedule`, `rules` added in subsequent slices).
-   - Slice 1 tables: `admin_users`, `admin_sessions`, and singleton `owner_profile` (`CHECK (id = 1)`). Local dev/test `Object Storage Adapter` serves uploaded WebP files via `GET /api/media/[...key]` with path-traversal guards and `X-Content-Type-Options: nosniff`; production switches to `S3StorageAdapter` (OSS/COS + CDN) via env vars.
+   - Deep modules hiding Drizzle/PostgreSQL queries behind explicit domain services (`auth`, `profile`, `costume`, `media`, `health`; `schedule`, `rules` added in subsequent slices).
+   - Tables: Slice 1 (`admin_users`, `admin_sessions`, singleton `owner_profile` with `CHECK (id = 1)`) and Slice 2 (`costumes` with unique `slug`, non-negative integer price checks, `publish_status` check in `draft`/`published`/`archived`, and composite/filter indexes `(publish_status, sort_order, created_at)`, `(ip_series)`, `(size_label)`). Local dev/test `Object Storage Adapter` serves uploaded WebP files via `GET /api/media/[...key]` with path-traversal guards and `X-Content-Type-Options: nosniff`; production switches to `S3StorageAdapter` (OSS/COS + CDN) via env vars.
    - **Double-Booking Invariant (Slice 6)**: Overlapping active `Schedule Block` ranges for the same `Costume` are rejected BOTH in `scheduleService` (clear conflict message naming the conflicting block) AND at PostgreSQL level via `btree_gist` exclusion constraint on `(costume_id WITH =, daterange(start_date, end_date, '[]') WITH &&)` for active blocks.
 
 ## 3. Public vs Admin Data Isolation Boundary
 
 | Entity | Public Wardrobe & Public API | Admin Workbench (`/admin`) |
 | --- | --- | --- |
-| `Costume` | Only `published` costumes (title, character, IP, size, pricing, notes, media, checklist, external links, overrides) | All costumes including `draft` / `archived` |
+| `Costume` | Only `published` costumes via explicit `PublicCostumeSummary` / `PublicCostumeDetail` DTOs and `published`-only `filterOptions` (`ipSeriesList`, `sizeLabels`); `draft` / `archived` return `404` | All costumes (`AdminCostume`) including `draft` / `archived`, internal `id`, `publishStatus`, and status counts |
 | `Schedule Block` | **Sanitized projection only**: `{ startDate, endDate }` (`Public Availability Calendar`) | Full record: `occupancyType`, `renterLabel`, `rentalStatus`, `notes`, timestamps |
 | `Owner Profile` | Display info, announcement, QQ/WeChat IDs & QR URLs, Douyin handle | Editable fields + watermark config (never exposes password hash or session tokens) |
 | Secrets / Env | **Forbidden** in client bundles and public responses | Server-only (`DATABASE_URL`, `ADMIN_BOOTSTRAP_PASSWORD`, `S3_*`) |

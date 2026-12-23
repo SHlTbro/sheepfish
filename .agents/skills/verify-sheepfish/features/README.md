@@ -26,3 +26,4 @@ This directory is the maintained verification map for Sheepfish user-facing beha
 - [Admin Authentication](./admin-auth.md) covers `/admin` redirect guard, login error handling, password rotation with old-session revocation, and logout.
 - [Owner Profile Management](./owner-profile.md) covers editing text profile fields, uploading real WebP avatar/QR images, rejecting spoofed files, and reload persistence.
 - [Public Wardrobe & Floating Contact](./public-wardrobe-contact.md) covers mobile/desktop Lookbook homepage rendering, zero-gate QQ/WeChat floating contact drawer, clipboard copy feedback, reserved nav links, and strict public sanitization.
+- [Costumes Wardrobe & Lookbook](./costumes-wardrobe.md) covers `/admin/costumes` CRUD, slug conflict 409, draft/archived 404 isolation, 100-costume Lookbook search/IP/size filtering & pagination, detail contact quick-copy, and in-app delete confirmation modal.

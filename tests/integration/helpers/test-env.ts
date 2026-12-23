@@ -11,10 +11,14 @@ export const TEST_DATABASE_URL =
   process.env.TEST_DATABASE_URL ??
   "postgresql://sheepfish:sheepfish@127.0.0.1:5432/sheepfish_test";
 
-export async function truncateSlice1Tables(db: Database): Promise<void> {
+export async function truncateAllTables(db: Database): Promise<void> {
   await db.execute(
-    sql`TRUNCATE TABLE admin_sessions, admin_users, owner_profile RESTART IDENTITY CASCADE`
+    sql`TRUNCATE TABLE costumes, admin_sessions, admin_users, owner_profile RESTART IDENTITY CASCADE`
   );
+}
+
+export async function truncateSlice1Tables(db: Database): Promise<void> {
+  await truncateAllTables(db);
 }
 
 export async function makeTestPng(
