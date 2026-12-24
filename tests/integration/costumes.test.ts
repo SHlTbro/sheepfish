@@ -15,6 +15,7 @@ import {
 } from "@/domain/costume";
 import { suggestCostumeSlug } from "@/lib/costume-shared";
 import { getRuntime, resetRuntimeForTests } from "@/lib/runtime";
+import { LocalDiskStorageAdapter } from "@/storage/adapter";
 import { POST as loginRoute } from "@/app/api/admin/auth/login/route";
 import {
   GET as listAdminCostumesRoute,
@@ -106,12 +107,26 @@ describe("Costume domain service seam (real PostgreSQL)", () => {
     expect(adminList.items).toHaveLength(1);
     expect(adminList.counts).toEqual({ all: 1, draft: 0, published: 1, archived: 0 });
 
-    const deleted = await deleteCostume({ db: ctx.db, id: created.costume.id });
-    expect(deleted).toEqual({ ok: true });
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "sheepfish-costumes-del-"));
+    try {
+      const storage = new LocalDiskStorageAdapter(tempDir);
+      const deleted = await deleteCostume({
+        db: ctx.db,
+        storage,
+        id: created.costume.id,
+      });
+      expect(deleted).toEqual({ ok: true });
 
-    const deletedAgain = await deleteCostume({ db: ctx.db, id: created.costume.id });
-    expect(deletedAgain).toEqual({ ok: false, code: "NOT_FOUND" });
-    expect(await getAdminCostumeById({ db: ctx.db, id: created.costume.id })).toBeNull();
+      const deletedAgain = await deleteCostume({
+        db: ctx.db,
+        storage,
+        id: created.costume.id,
+      });
+      expect(deletedAgain).toEqual({ ok: false, code: "NOT_FOUND" });
+      expect(await getAdminCostumeById({ db: ctx.db, id: created.costume.id })).toBeNull();
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
   });
 
   it("rejects duplicate slug on create and update, and rejects invalid/negative/NUL inputs", async () => {

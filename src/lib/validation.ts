@@ -45,3 +45,30 @@ export async function parseJsonBody(request: NextRequest): Promise<ParseJsonResu
     };
   }
 }
+
+const UNSAFE_URL_CHARS_REGEX = /[\u0000-\u001f\u007f\s\u200e\u200f\u202a-\u202e\u2066-\u2069\\]/;
+
+export function isSafeHttpUrl(raw: string): boolean {
+  if (!raw || UNSAFE_URL_CHARS_REGEX.test(raw)) {
+    return false;
+  }
+  if (!/^https?:\/\//i.test(raw)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return false;
+    }
+    if (parsed.username || parsed.password) {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (!host || host === "169.254.169.254" || host === "metadata.google.internal") {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}

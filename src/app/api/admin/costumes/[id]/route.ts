@@ -82,7 +82,11 @@ export async function DELETE(
   }
 
   const runtime = await getRuntime();
-  const result = await deleteCostume({ db: runtime.db, id });
+  const result = await deleteCostume({
+    db: runtime.db,
+    storage: runtime.storage,
+    id,
+  });
   if (!result.ok) {
     return NextResponse.json({ error: "未找到该服装套组" }, { status: 404 });
   }

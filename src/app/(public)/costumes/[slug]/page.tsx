@@ -5,13 +5,14 @@ import {
   BookOpenCheck,
   CalendarClock,
   ClipboardList,
-  Image as ImageIcon,
   PackageCheck,
   Sparkles,
 } from "lucide-react";
 import { getPublicCostumeBySlug } from "@/domain/costume";
 import { getRuntime } from "@/lib/runtime";
 import { ContactCostumeBinder } from "@/components/public/ContactContext";
+import { CostumeExternalLinks } from "@/components/public/CostumeExternalLinks";
+import { CostumeMediaShowcase } from "@/components/public/CostumeMediaShowcase";
 
 export const dynamic = "force-dynamic";
 
@@ -25,8 +26,6 @@ export default async function PublicCostumeDetailPage(props: {
   if (!costume) {
     notFound();
   }
-
-  const initialChar = costume.characterName.slice(0, 1) || "衣";
 
   return (
     <main className="mx-auto w-full max-w-5xl px-4 pt-5 sm:px-6 sm:pt-8">
@@ -54,20 +53,14 @@ export default async function PublicCostumeDetailPage(props: {
         <section
           aria-label="实拍展示媒体区"
           data-testid="costume-media-slot"
-          className="lg:col-span-5"
+          className="min-w-0 lg:col-span-5"
         >
-          <div className="flex aspect-[3/4] flex-col items-center justify-center rounded-3xl border border-[var(--border)] bg-gradient-to-br from-[#fff3f7] via-[#fdf9f5] to-[#f7ecf1] p-6 text-center shadow-xs">
-            <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-white/90 text-2xl font-bold text-[var(--accent-strong)] shadow-xs">
-              {initialChar}
-            </div>
-            <div className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/90 px-3 py-1 text-xs font-semibold text-[var(--ink)] shadow-xs">
-              <ImageIcon className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
-              <span>实拍图集与上身短展示预留区</span>
-            </div>
-            <p className="mt-2 max-w-xs text-xs leading-relaxed text-[var(--muted)]">
-              高清实拍细节图、5–10s 上身短展示与抖音/小红书试穿外链将在此展示。
-            </p>
-          </div>
+          <CostumeMediaShowcase
+            title={costume.title}
+            characterName={costume.characterName}
+            galleryPhotos={costume.galleryPhotos}
+            shortClip={costume.shortClip}
+          />
         </section>
 
         <div className="min-w-0 space-y-5 lg:col-span-7">
@@ -167,6 +160,8 @@ export default async function PublicCostumeDetailPage(props: {
               </Link>
             </div>
           </section>
+
+          <CostumeExternalLinks links={costume.externalVideoLinks} />
 
           <section
             aria-label="图文配件清点预留区"

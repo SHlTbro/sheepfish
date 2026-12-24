@@ -1,14 +1,26 @@
-import { and, asc, desc, eq, ilike, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "@/db";
 import {
   COSTUME_PUBLISH_STATUSES,
+  costumeMedia,
   costumes,
+  externalVideoLinks,
   type CostumePublishStatus,
   type CostumeRow,
 } from "@/db/schema";
+import {
+  listCostumeMediaSummaryMap,
+  listPublicCostumeMedia,
+  listPublicExternalVideoLinks,
+} from "@/domain/costume-media";
+import type {
+  PublicCostumeMediaItem,
+  PublicExternalVideoLink,
+} from "@/domain/costume-media-shared";
 import { COSTUME_SLUG_REGEX, isValidInt32Id } from "@/lib/costume-shared";
 import { extractZodFieldIssues, noNulString } from "@/lib/validation";
+import type { ObjectStorageAdapter } from "@/storage/adapter";
 
 export const DEFAULT_PUBLIC_PAGE_SIZE = 12;
 export const MAX_PUBLIC_PAGE_SIZE = 48;
@@ -82,7 +94,10 @@ export type PublicCostumeSummary = Pick<
   | "depositAmount"
   | "securityDepositAmount"
   | "sortOrder"
->;
+> & {
+  coverImageUrl: string | null;
+  hasShortClip: boolean;
+};
 
 export type PublicCostumeDetail = Pick<
   CostumeRow,
@@ -97,7 +112,11 @@ export type PublicCostumeDetail = Pick<
   | "descriptionNotes"
   | "sortOrder"
   | "updatedAt"
->;
+> & {
+  galleryPhotos: PublicCostumeMediaItem[];
+  shortClip: PublicCostumeMediaItem | null;
+  externalVideoLinks: PublicExternalVideoLink[];
+};
 
 export type AdminCostume = CostumeRow;
 
@@ -144,7 +163,10 @@ export type DeleteCostumeResult =
   | { ok: true }
   | { ok: false; code: "NOT_FOUND" };
 
-function toPublicCostumeSummary(row: CostumeRow): PublicCostumeSummary {
+function toPublicCostumeSummary(
+  row: CostumeRow,
+  mediaSummary?: { coverImageUrl: string | null; hasShortClip: boolean }
+): PublicCostumeSummary {
   return {
     slug: row.slug,
     title: row.title,
@@ -155,22 +177,32 @@ function toPublicCostumeSummary(row: CostumeRow): PublicCostumeSummary {
     depositAmount: row.depositAmount,
     securityDepositAmount: row.securityDepositAmount,
     sortOrder: row.sortOrder,
+    coverImageUrl: mediaSummary?.coverImageUrl ?? null,
+    hasShortClip: mediaSummary?.hasShortClip ?? false,
   };
 }
 
-function toPublicCostumeDetail(row: CostumeRow): PublicCostumeDetail {
+function toPublicCostumeDetail(params: {
+  row: CostumeRow;
+  galleryPhotos: PublicCostumeMediaItem[];
+  shortClip: PublicCostumeMediaItem | null;
+  externalVideoLinks: PublicExternalVideoLink[];
+}): PublicCostumeDetail {
   return {
-    slug: row.slug,
-    title: row.title,
-    characterName: row.characterName,
-    ipSeries: row.ipSeries,
-    sizeLabel: row.sizeLabel,
-    baseRentPrice: row.baseRentPrice,
-    depositAmount: row.depositAmount,
-    securityDepositAmount: row.securityDepositAmount,
-    descriptionNotes: row.descriptionNotes,
-    sortOrder: row.sortOrder,
-    updatedAt: row.updatedAt,
+    slug: params.row.slug,
+    title: params.row.title,
+    characterName: params.row.characterName,
+    ipSeries: params.row.ipSeries,
+    sizeLabel: params.row.sizeLabel,
+    baseRentPrice: params.row.baseRentPrice,
+    depositAmount: params.row.depositAmount,
+    securityDepositAmount: params.row.securityDepositAmount,
+    descriptionNotes: params.row.descriptionNotes,
+    sortOrder: params.row.sortOrder,
+    updatedAt: params.row.updatedAt,
+    galleryPhotos: params.galleryPhotos,
+    shortClip: params.shortClip,
+    externalVideoLinks: params.externalVideoLinks,
   };
 }
 
@@ -271,9 +303,13 @@ export async function listPublicCostumes(params: {
 
   const total = countRows[0]?.total ?? 0;
   const totalPages = total === 0 ? 0 : Math.ceil(total / pageSize);
+  const mediaSummaryMap = await listCostumeMediaSummaryMap({
+    db: params.db,
+    costumeIds: rows.map((row) => row.id),
+  });
 
   return {
-    items: rows.map(toPublicCostumeSummary),
+    items: rows.map((row) => toPublicCostumeSummary(row, mediaSummaryMap.get(row.id))),
     total,
     page,
     pageSize,
@@ -304,7 +340,22 @@ export async function getPublicCostumeBySlug(params: {
   if (!row) {
     return null;
   }
-  return toPublicCostumeDetail(row);
+
+  const [media, links] = await Promise.all([
+    listPublicCostumeMedia({ db: params.db, costumeId: row.id }),
+    listPublicExternalVideoLinks({
+      db: params.db,
+      costumeId: row.id,
+      scope: "costume_showcase",
+    }),
+  ]);
+
+  return toPublicCostumeDetail({
+    row,
+    galleryPhotos: media.galleryPhotos,
+    shortClip: media.shortClip,
+    externalVideoLinks: links,
+  });
 }
 
 export async function listAdminCostumes(params: {
@@ -522,19 +573,82 @@ export async function updateCostume(params: {
 
 export async function deleteCostume(params: {
   db: Database;
+  storage: ObjectStorageAdapter;
   id: number;
 }): Promise<DeleteCostumeResult> {
   if (!isValidInt32Id(params.id)) {
     return { ok: false, code: "NOT_FOUND" };
   }
 
-  const deleted = await params.db
-    .delete(costumes)
-    .where(eq(costumes.id, params.id))
-    .returning({ id: costumes.id });
+  const txResult = await params.db.transaction(async (tx) => {
+    const mediaRows = await tx
+      .select({ objectKey: costumeMedia.objectKey })
+      .from(costumeMedia)
+      .where(eq(costumeMedia.costumeId, params.id));
 
-  if (!deleted[0]) {
+    const linkRows = await tx
+      .select({ coverObjectKey: externalVideoLinks.coverObjectKey })
+      .from(externalVideoLinks)
+      .where(eq(externalVideoLinks.costumeId, params.id));
+
+    const deleted = await tx
+      .delete(costumes)
+      .where(eq(costumes.id, params.id))
+      .returning({ id: costumes.id });
+
+    if (!deleted[0]) {
+      return null;
+    }
+
+    const candidateKeys = new Set<string>();
+    for (const row of mediaRows) {
+      if (row.objectKey) {
+        candidateKeys.add(row.objectKey);
+      }
+    }
+    for (const row of linkRows) {
+      if (row.coverObjectKey) {
+        candidateKeys.add(row.coverObjectKey);
+      }
+    }
+
+    if (candidateKeys.size === 0) {
+      return { keysToDelete: [] as string[] };
+    }
+
+    const keyList = [...candidateKeys];
+    const [remainingMedia, remainingLinks] = await Promise.all([
+      tx
+        .select({ objectKey: costumeMedia.objectKey })
+        .from(costumeMedia)
+        .where(inArray(costumeMedia.objectKey, keyList)),
+      tx
+        .select({ coverObjectKey: externalVideoLinks.coverObjectKey })
+        .from(externalVideoLinks)
+        .where(inArray(externalVideoLinks.coverObjectKey, keyList)),
+    ]);
+
+    const stillReferenced = new Set<string>();
+    for (const row of remainingMedia) {
+      stillReferenced.add(row.objectKey);
+    }
+    for (const row of remainingLinks) {
+      if (row.coverObjectKey) {
+        stillReferenced.add(row.coverObjectKey);
+      }
+    }
+
+    const keysToDelete = keyList.filter((key) => !stillReferenced.has(key));
+    return { keysToDelete };
+  });
+
+  if (!txResult) {
     return { ok: false, code: "NOT_FOUND" };
   }
+
+  for (const key of txResult.keysToDelete) {
+    await params.storage.deleteObject(key).catch(() => undefined);
+  }
+
   return { ok: true };
 }
