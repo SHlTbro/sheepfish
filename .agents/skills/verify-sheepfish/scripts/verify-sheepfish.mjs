@@ -182,8 +182,47 @@ async function cmdDoctor(flags) {
     );
   }
 
+  for (const adminPath of [
+    "/api/admin/costumes/1/media",
+    "/api/admin/costumes/1/links",
+    "/api/admin/rules",
+    "/api/admin/packing",
+    "/api/admin/schedule",
+  ]) {
+    const res = await fetch(`${state.baseUrl}${adminPath}`);
+    if (res.status !== 401) {
+      throw new Error(`Doctor failed: unauthenticated ${adminPath} returned ${res.status}`);
+    }
+  }
+
+  const publicRulesRes = await fetch(`${state.baseUrl}/api/public/rules`);
+  if (publicRulesRes.status !== 200) {
+    throw new Error(`Doctor failed: /api/public/rules returned ${publicRulesRes.status}`);
+  }
+
+  const publicPackingRes = await fetch(`${state.baseUrl}/api/public/packing`);
+  const publicPackingText = await publicPackingRes.text();
+  if (
+    publicPackingRes.status !== 200 ||
+    publicPackingText.includes("objectKey") ||
+    publicPackingText.includes("coverObjectKey")
+  ) {
+    throw new Error(
+      `Doctor failed: /api/public/packing returned ${publicPackingRes.status} or leaked objectKey`
+    );
+  }
+
+  const blankMonthRes = await fetch(
+    `${state.baseUrl}/api/public/costumes/nonexistent-doctor/schedule?month=%20`
+  );
+  if (blankMonthRes.status !== 400) {
+    throw new Error(
+      `Doctor failed: public schedule blank month returned ${blankMonthRes.status}`
+    );
+  }
+
   console.log(
-    `DOCTOR OK: pid=${state.pid} url=${state.baseUrl} health=200 publicProfile=sanitized publicCostumes=200 adminGuard=401`
+    `DOCTOR OK: pid=${state.pid} url=${state.baseUrl} health=200 publicProfile=sanitized publicCostumes=200 publicRules=200 publicPacking=sanitized scheduleBlankMonth=400 adminGuards=401`
   );
 }
 
