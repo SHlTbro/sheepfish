@@ -1,27 +1,23 @@
 # Public Wardrobe & Floating Contact
 
-Public mobile-first Lookbook homepage, honest empty state, reserved rule/packing links, strict public data sanitization, and always-accessible floating QQ/WeChat contact drawer.
+Public mobile-first Lookbook homepage (`/`), persistent zero-gate floating QQ/WeChat contact drawer (`ContactDrawer`), live `/rules` and `/packing` navigation, and strictly sanitized public APIs (`/api/public/profile`, `/api/public/costumes`).
 
 ## Sub-features
 
-- `public.hero`: Displays Owner Profile displayName, Douyin handle, avatar image, announcement banner (hidden when blank), and quick links to `/rules` and `/packing`.
-- `public.responsive`: Zero horizontal overflow (`scrollWidth <= innerWidth`) on `390x844` mobile and `1280x800` desktop, with zero console errors.
-- `public.contact-drawer`: Floating `联系租衣` button opens without any forced gate, renders loaded QQ/WeChat QR images, and shows real inline feedback when copying QQ/WeChat IDs.
-- `public.sanitization`: Public HTML and `GET /api/public/profile` never expose `defaultWatermarkText`, internal `*ObjectKey` fields, or admin credentials.
-
-## How to get to it (user POV)
-
-- Open `/` in an anonymous browser context (no login required), then click `[data-testid="floating-contact-button"]` or navigate to `/rules` and `/packing`.
+- `public.hero-and-profile`: `/` renders Owner Profile display name (`owner-display-name`), Douyin handle, avatar (`naturalWidth > 0`), optional announcement (`owner-announcement`), live hero links to `/rules` (`租衣与赔偿规则`) and `/packing` (`返还打包规范`), and footer `/admin` link (`footer-admin-link`).
+- `public.empty-vs-lookbook`: Renders `[data-testid="wardrobe-empty-state"]` **only** when 0 published costumes exist; otherwise renders `WardrobeLookbook` with URL-synced `q`, `ip`, `size`, `available=soon` (`lookbook-available-soon-toggle`, `[today, today + 6]` `Asia/Shanghai`), pagination, and per-card badges (`costume-short-clip-badge-<slug>`, `costume-availability-badge-<slug>`).
+- `public.contact-drawer`: Floating button (`floating-contact-button`) opens `contact-drawer` with WeChat/QQ copy buttons (`copy-wechat-button`, `copy-qq-button`), feedback (`copy-feedback-wechat`, `copy-feedback-qq`), QR images, empty-contact notice when blank, and optional active-costume quick-copy (`contact-costume-quick-copy`, `copy-costume-button`) on `/costumes/[slug]`.
+- `public.sanitized-apis`: `GET /api/public/profile` omits `defaultWatermarkText` and `*ObjectKey`; `GET /api/public/costumes` (with `cache-control: no-store`) trims `available`, filters only `published` costumes, and exposes only `availableSoon` boolean with zero schedule internals.
 
 ## Driving it with Playwright
 
-Preconditions: Owner Profile updated with real avatar, QQ/WeChat IDs, QR images, and a recognizable `defaultWatermarkText` sentinel; fresh anonymous browser context.
-
-- Open `/` -> assert `[data-testid="owner-display-name"]`, `[data-testid="owner-announcement"]`, `[data-testid="wardrobe-empty-state"]`, `[data-testid="owner-avatar"]` (`naturalWidth > 0`), and `scrollWidth - innerWidth <= 1`.
-- Verify sanitization -> check `page.content()` and `GET /api/public/profile` body do not contain `defaultWatermarkText` sentinel or `ObjectKey`.
-- Open floating contact drawer -> click `[data-testid="floating-contact-button"]` -> assert `[data-testid="contact-drawer"]` visible, `[data-testid="contact-wechat-qr"]` and `[data-testid="contact-qq-qr"]` loaded, and click `[data-testid="copy-wechat-button"]` + `[data-testid="copy-qq-button"]` -> `copy-feedback-*` status visible.
-- Open `/rules` and `/packing` -> assert Chinese placeholder headings render with `200` status.
+- Fresh anonymous context on `mobile-390x844` and `desktop-1280x800`:
+  - Visit `/`, assert profile hero, `scrollWidth <= innerWidth + 1`, zero console/page/HTTP `>= 400` errors.
+  - Check `wardrobe-empty-state` (when 0 published) or toggle `lookbook-available-soon-toggle` -> `?available=soon`.
+  - Inspect `/` HTML, `GET /api/public/profile`, and `GET /api/public/costumes?available=soon` for zero leaked `defaultWatermarkText` / `ObjectKey`.
+  - Open `contact-drawer`, verify QR images (`naturalWidth > 0`) and copy buttons.
+  - Click `/rules` and `/packing`, confirm `200`, headings `租衣与赔偿规则` / `返还打包规范`, and zero overflow.
 
 ## Gotchas
 
-- Headless browsers without clipboard permission may trigger the clipboard fallback message (`当前浏览器不支持自动复制...`); assert visibility of `[data-testid="copy-feedback-*"]` rather than assuming native clipboard grant.
+- `GET /api/public/profile` relies on `force-dynamic` without explicit `cache-control: no-store`; `GET /api/public/costumes` sets `cache-control: no-store`.

@@ -20,7 +20,7 @@ Ensure PostgreSQL 16 is running (`docker compose -f docker-compose.dev.yml up -d
 node .agents/skills/verify-sheepfish/scripts/verify-sheepfish.mjs launch --run-id slice1
 ```
 
-Launch starts `npx next start -p <port> -H 127.0.0.1` against `sheepfish_test` with a disposable `LOCAL_STORAGE_DIR`, triggers idempotent Drizzle migrations and bootstrap admin/profile seeding via first request, waits until `GET /api/health` returns `200 { status: "ok", database: "connected" }` AND `GET /` returns `200`, and records PID, port, URL, DB, and storage path in `/tmp/sheepfish-verify-<run-id>/state.json` (each E2E test resets `sheepfish_test` in its own `beforeEach`).
+Launch starts `npx next start -p <port> -H 127.0.0.1` against `DATABASE_URL` (default `sheepfish_test`; override via `DATABASE_URL=...` env var, not `--db-url`) with a disposable `LOCAL_STORAGE_DIR`, triggers idempotent Drizzle migrations (`0000`–`0004` incl. `btree_gist`) and bootstrap admin/profile seeding via first request, waits until `GET /api/health` returns `200 { status: "ok", database: "connected" }` AND `GET /` returns `200`, and records PID, port, URL, DB, and storage path in `/tmp/sheepfish-verify-<run-id>/state.json` (each E2E test resets the DB in its own setup). The `"next start" does not work with "output: standalone"` warning is expected in local verification.
 
 ## Doctor
 
@@ -33,8 +33,9 @@ node .agents/skills/verify-sheepfish/scripts/verify-sheepfish.mjs doctor --run-i
 Checks:
 1. Recorded PID in `state.json` is alive and matches our launched Next.js process.
 2. `GET /api/health` returns `200` with `database: "connected"`.
-3. `GET /api/public/profile` returns `200` with zero leaked admin fields.
-4. `GET /api/admin/profile` without cookies returns `401`.
+3. `GET /api/public/profile`, `/api/public/costumes`, `/api/public/rules`, and `/api/public/packing` return `200` with zero leaked `defaultWatermarkText` / `objectKey` / `coverObjectKey`.
+4. `GET /api/public/costumes/nonexistent-doctor/schedule?month=%20` returns `400`.
+5. Unauthenticated `GET` to `/api/admin/profile`, `/api/admin/costumes`, `/api/admin/costumes/1/media`, `/api/admin/costumes/1/links`, `/api/admin/rules`, `/api/admin/packing`, and `/api/admin/schedule` all return `401`.
 
 ## Drive
 
