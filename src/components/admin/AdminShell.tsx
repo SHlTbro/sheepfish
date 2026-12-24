@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   BookOpenCheck,
+  CalendarClock,
   ExternalLink,
   KeyRound,
   LogOut,
@@ -20,11 +21,12 @@ interface AdminShellProps {
 }
 
 const NAV_ITEMS = [
-  { href: "/admin", label: "名片与联系", icon: UserRoundCog },
-  { href: "/admin/costumes", label: "服装衣橱", icon: Shirt },
-  { href: "/admin/rules", label: "租衣规则", icon: BookOpenCheck },
-  { href: "/admin/packing", label: "返还打包", icon: PackageCheck },
-  { href: "/admin/security", label: "账号安全", icon: KeyRound },
+  { href: "/admin", label: "名片与联系", mobileLabel: "名片", icon: UserRoundCog },
+  { href: "/admin/costumes", label: "服装衣橱", mobileLabel: "衣橱", icon: Shirt },
+  { href: "/admin/schedule", label: "排期日历", mobileLabel: "排期", icon: CalendarClock },
+  { href: "/admin/rules", label: "租衣规则", mobileLabel: "规则", icon: BookOpenCheck },
+  { href: "/admin/packing", label: "返还打包", mobileLabel: "打包", icon: PackageCheck },
+  { href: "/admin/security", label: "账号安全", mobileLabel: "安全", icon: KeyRound },
 ] as const;
 
 function isNavItemActive(pathname: string, href: string): boolean {
@@ -158,7 +160,7 @@ export function AdminShell({ username, children }: AdminShellProps) {
 
       <nav
         aria-label="移动端后台导航"
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-[var(--border)] bg-[var(--surface)] px-1 py-1.5 md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-[var(--border)] bg-[var(--surface)] px-1 py-1.5 md:hidden"
       >
         {NAV_ITEMS.map((item) => {
           const active = isNavItemActive(pathname, item.href);
@@ -168,12 +170,12 @@ export function AdminShell({ username, children }: AdminShellProps) {
               key={item.href}
               href={item.href}
               aria-label={item.label}
-              className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10px] font-semibold leading-tight ${
+              className={`flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-0.5 text-[10px] font-semibold leading-tight ${
                 active ? "bg-[var(--accent-soft)] text-[var(--accent-strong)]" : "text-[var(--muted)]"
               }`}
             >
               <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="max-w-full truncate">{item.label}</span>
+              <span className="max-w-full truncate">{item.mobileLabel}</span>
             </Link>
           );
         })}

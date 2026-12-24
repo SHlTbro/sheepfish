@@ -3,16 +3,18 @@ import { notFound } from "next/navigation";
 import {
   ArrowLeft,
   BookOpenCheck,
-  CalendarClock,
   ClipboardList,
   PackageCheck,
   Sparkles,
 } from "lucide-react";
 import { getPublicCostumeBySlug } from "@/domain/costume";
+import { getPublicCostumeSchedule } from "@/domain/schedule";
+import { getShanghaiCurrentMonth, getShanghaiToday } from "@/lib/calendar-date";
 import { getRuntime } from "@/lib/runtime";
 import { ContactCostumeBinder } from "@/components/public/ContactContext";
 import { CostumeExternalLinks } from "@/components/public/CostumeExternalLinks";
 import { CostumeMediaShowcase } from "@/components/public/CostumeMediaShowcase";
+import { PublicAvailabilityCalendar } from "@/components/public/PublicAvailabilityCalendar";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +23,12 @@ export default async function PublicCostumeDetailPage(props: {
 }) {
   const { slug } = await props.params;
   const runtime = await getRuntime();
-  const costume = await getPublicCostumeBySlug({ db: runtime.db, slug });
+  const today = getShanghaiToday();
+  const initialMonth = getShanghaiCurrentMonth();
+  const [costume, schedule] = await Promise.all([
+    getPublicCostumeBySlug({ db: runtime.db, slug }),
+    getPublicCostumeSchedule({ db: runtime.db, slug, month: initialMonth }),
+  ]);
 
   if (!costume) {
     notFound();
@@ -177,19 +184,12 @@ export default async function PublicCostumeDetailPage(props: {
             </p>
           </section>
 
-          <section
-            aria-label="档期排期月历预留区"
-            data-testid="costume-schedule-slot"
-            className="rounded-3xl border border-dashed border-[var(--border)] bg-[var(--surface)] p-5"
-          >
-            <div className="flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
-              <CalendarClock className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
-              <span>公开档期月历</span>
-            </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">
-              脱敏公开排期月历即将上线，点击右下角「联系租衣」可一键复制本套服装名直接咨询心仪日期。
-            </p>
-          </section>
+          <PublicAvailabilityCalendar
+            slug={costume.slug}
+            initialMonth={initialMonth}
+            initialSpans={schedule?.spans ?? []}
+            today={today}
+          />
         </div>
       </article>
     </main>

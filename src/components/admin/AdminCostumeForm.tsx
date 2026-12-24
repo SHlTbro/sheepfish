@@ -14,6 +14,12 @@ import {
   Wand2,
 } from "lucide-react";
 import type { CostumePublishStatus } from "@/db/schema";
+import type { UpcomingCostumeScheduleSummary } from "@/domain/schedule";
+import {
+  formatScheduleDateRange,
+  OCCUPANCY_TYPE_LABELS,
+  RENTAL_STATUS_LABELS,
+} from "@/domain/schedule-shared";
 import {
   adminCostumeMutationResponseSchema,
   COSTUME_PUBLISH_STATUS_META,
@@ -26,7 +32,11 @@ import { DeleteCostumeModal } from "@/components/admin/DeleteCostumeModal";
 
 type AdminCostumeFormProps =
   | { mode: "create" }
-  | { mode: "edit"; initialCostume: SerializableAdminCostume };
+  | {
+      mode: "edit";
+      initialCostume: SerializableAdminCostume;
+      scheduleSummary?: UpcomingCostumeScheduleSummary;
+    };
 
 interface FormState {
   title: string;
@@ -821,14 +831,37 @@ export function AdminCostumeForm(props: AdminCostumeFormProps) {
               预留插槽：后续接入单套配件图文清点清单与特殊服装专属打包补充。
             </p>
           </div>
-          <div className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface)] p-4">
-            <div className="flex items-center gap-2 text-xs font-bold text-[var(--ink)]">
-              <CalendarClock className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
-              <span>排期月历与锁档</span>
+          <div className="flex flex-col justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-xs">
+            <div>
+              <div className="flex items-center justify-between gap-2 text-xs font-bold text-[var(--ink)]">
+                <span className="inline-flex items-center gap-2">
+                  <CalendarClock className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+                  <span>排期月历与锁档</span>
+                </span>
+                <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-strong)]">
+                  {props.scheduleSummary?.upcomingCount ?? 0} 条待履约
+                </span>
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">
+                {props.scheduleSummary?.nextBlock
+                  ? `最近档期：${formatScheduleDateRange(
+                      props.scheduleSummary.nextBlock.startDate,
+                      props.scheduleSummary.nextBlock.endDate
+                    )}（${
+                      props.scheduleSummary.nextBlock.occupancyType === "self_use"
+                        ? OCCUPANCY_TYPE_LABELS.self_use
+                        : RENTAL_STATUS_LABELS[props.scheduleSummary.nextBlock.rentalStatus]
+                    }）`
+                  : "当前暂无未完结排期块，可前往排期工作台手动锁档。"}
+              </p>
             </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">
-              预留插槽：后续接入该套服装的手工档期锁档、出租状态流转与防撞档月历。
-            </p>
+            <Link
+              href={`/admin/schedule?costumeId=${props.initialCostume.id}`}
+              data-testid="costume-manage-schedule-link"
+              className="mt-3 inline-flex min-h-9 items-center justify-center rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/70 px-3 text-xs font-semibold text-[var(--accent-strong)] transition hover:bg-[var(--accent-soft)]"
+            >
+              前往管理排期
+            </Link>
           </div>
         </section>
       ) : null}
