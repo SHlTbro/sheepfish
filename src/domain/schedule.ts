@@ -1,5 +1,4 @@
 import { and, asc, desc, eq, gte, lte, ne, sql, type SQL } from "drizzle-orm";
-import { z } from "zod";
 import type { Database } from "@/db";
 import {
   costumes,
@@ -9,71 +8,25 @@ import {
 } from "@/db/schema";
 import {
   formatScheduleConflictMessage,
-  occupancyTypeSchema,
-  rentalStatusSchema,
+  scheduleBlockInputSchema,
   type AdminCostumeOption,
   type AdminScheduleBlock,
   type AdminScheduleCounts,
   type AdminScheduleListResult,
   type PublicCostumeScheduleResponse,
   type PublicOccupiedSpan,
+  type ScheduleBlockInput,
   type ScheduleConflictDetail,
 } from "@/domain/schedule-shared";
 import {
   getMonthBounds,
   getShanghaiToday,
-  isCalendarDate,
   parseCalendarMonth,
 } from "@/lib/calendar-date";
 import { COSTUME_SLUG_REGEX, isValidInt32Id } from "@/lib/costume-shared";
-import { extractZodFieldIssues, noNulString } from "@/lib/validation";
+import { extractZodFieldIssues } from "@/lib/validation";
 
-export const scheduleBlockInputSchema = z
-  .object({
-    costumeId: z
-      .number({ invalid_type_error: "请选择有效的服装套组" })
-      .int("请选择有效的服装套组")
-      .min(1, "请选择有效的服装套组")
-      .max(2_147_483_647, "请选择有效的服装套组"),
-    startDate: noNulString()
-      .trim()
-      .refine((value) => isCalendarDate(value), "请填写合法的开始日期（YYYY-MM-DD）"),
-    endDate: noNulString()
-      .trim()
-      .refine((value) => isCalendarDate(value), "请填写合法的结束日期（YYYY-MM-DD）"),
-    occupancyType: occupancyTypeSchema,
-    renterLabel: noNulString()
-      .trim()
-      .max(120, "租客标识或事由不能超过 120 字")
-      .default(""),
-    rentalStatus: rentalStatusSchema.default("deposit_paid"),
-    notes: noNulString()
-      .max(2000, "备注不能超过 2000 字")
-      .nullish()
-      .transform((value) => {
-        if (value === undefined || value === null) return null;
-        const normalized = value.replace(/\r\n/g, "\n").trim();
-        return normalized.length > 0 ? normalized : null;
-      }),
-  })
-  .superRefine((data, ctx) => {
-    if (data.startDate > data.endDate) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["endDate"],
-        message: "结束日期不能早于开始日期",
-      });
-    }
-    if (data.occupancyType === "rental" && data.renterLabel.length === 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["renterLabel"],
-        message: "租客出租时必须填写租客标识（昵称/QQ/微信）",
-      });
-    }
-  });
-
-export type ScheduleBlockInput = z.input<typeof scheduleBlockInputSchema>;
+export { scheduleBlockInputSchema, type ScheduleBlockInput };
 
 export type ScheduleMutationResult =
   | { ok: true; block: AdminScheduleBlock }
@@ -221,11 +174,12 @@ export async function getPublicCostumeSchedule(params: {
   const conditions: SQL[] = [eq(scheduleBlocks.costumeId, costume.id)];
   if (params.month !== undefined) {
     const parsedMonth = parseCalendarMonth(params.month);
-    if (parsedMonth) {
-      const bounds = getMonthBounds(parsedMonth);
-      conditions.push(lte(scheduleBlocks.startDate, bounds.lastDay));
-      conditions.push(gte(scheduleBlocks.endDate, bounds.firstDay));
+    if (!parsedMonth) {
+      throw new Error(`Invalid calendar month: ${params.month}`);
     }
+    const bounds = getMonthBounds(parsedMonth);
+    conditions.push(lte(scheduleBlocks.startDate, bounds.lastDay));
+    conditions.push(gte(scheduleBlocks.endDate, bounds.firstDay));
   }
 
   const rows = await params.db
@@ -625,16 +579,16 @@ export async function getUpcomingScheduleSummaryForCostume(params: {
   costumeId: number;
 }): Promise<UpcomingCostumeScheduleSummary> {
   const today = getShanghaiToday();
+  const activeCondition = and(
+    eq(scheduleBlocks.costumeId, params.costumeId),
+    gte(scheduleBlocks.endDate, today),
+    ne(scheduleBlocks.rentalStatus, "completed")
+  );
   const [countRows, nextRows] = await Promise.all([
     params.db
       .select({ total: sql<number>`count(*)::int` })
       .from(scheduleBlocks)
-      .where(
-        and(
-          eq(scheduleBlocks.costumeId, params.costumeId),
-          gte(scheduleBlocks.endDate, today)
-        )
-      ),
+      .where(activeCondition),
     params.db
       .select({
         startDate: scheduleBlocks.startDate,
@@ -643,12 +597,7 @@ export async function getUpcomingScheduleSummaryForCostume(params: {
         rentalStatus: scheduleBlocks.rentalStatus,
       })
       .from(scheduleBlocks)
-      .where(
-        and(
-          eq(scheduleBlocks.costumeId, params.costumeId),
-          gte(scheduleBlocks.endDate, today)
-        )
-      )
+      .where(activeCondition)
       .orderBy(asc(scheduleBlocks.startDate), asc(scheduleBlocks.endDate))
       .limit(1),
   ]);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -24,9 +24,12 @@ import {
   formatScheduleDateRange,
   OCCUPANCY_TYPE_LABELS,
   OCCUPANCY_TYPES,
+  occupancyTypeSchema,
   RENTAL_STATUS_BADGE_CLASSES,
   RENTAL_STATUS_LABELS,
   RENTAL_STATUSES,
+  rentalStatusSchema,
+  scheduleBlockInputSchema,
   type AdminCostumeOption,
   type AdminScheduleBlock,
   type AdminScheduleCounts,
@@ -35,7 +38,6 @@ import {
 } from "@/domain/schedule-shared";
 import {
   addCalendarDays,
-  isCalendarDate,
   parseCalendarMonth,
   shiftCalendarMonth,
   type CalendarDate,
@@ -44,16 +46,18 @@ import {
 import { COSTUME_PUBLISH_STATUS_META } from "@/lib/costume-shared";
 import { ConfirmModal } from "@/components/admin/ConfirmModal";
 
+interface ScheduleFilters {
+  costumeId: string;
+  month: string;
+  status: "all" | RentalStatus;
+  occupancyType: "all" | OccupancyType;
+}
+
 interface ScheduleManagerProps {
   costumes: AdminCostumeOption[];
   initialBlocks: AdminScheduleBlock[];
   initialCounts: AdminScheduleCounts;
-  initialFilters: {
-    costumeId: string;
-    month: string;
-    status: "all" | RentalStatus;
-    occupancyType: "all" | OccupancyType;
-  };
+  initialFilters: ScheduleFilters;
   today: CalendarDate;
   currentMonth: CalendarMonth;
 }
@@ -86,12 +90,7 @@ const STATUS_TABS: ReadonlyArray<{ value: "all" | RentalStatus; label: string }>
   })),
 ];
 
-function buildScheduleQueryParams(filters: {
-  costumeId: string;
-  month: string;
-  status: "all" | RentalStatus;
-  occupancyType: "all" | OccupancyType;
-}): URLSearchParams {
+function buildScheduleQueryParams(filters: ScheduleFilters): URLSearchParams {
   const params = new URLSearchParams();
   if (filters.costumeId) params.set("costumeId", filters.costumeId);
   if (filters.month) params.set("month", filters.month);
@@ -114,47 +113,29 @@ function validateClientScheduleForm(form: ScheduleFormState):
       };
     }
   | { ok: false; issues: Record<string, string>; message: string } {
-  const issues: Record<string, string> = {};
-  const costumeId = Number(form.costumeId);
-  if (!Number.isSafeInteger(costumeId) || costumeId <= 0) {
-    issues.costumeId = "请选择服装套组";
-  }
+  const parsed = scheduleBlockInputSchema.safeParse({
+    costumeId: Number(form.costumeId),
+    startDate: form.startDate,
+    endDate: form.endDate,
+    occupancyType: form.occupancyType,
+    renterLabel: form.renterLabel,
+    rentalStatus: form.rentalStatus,
+    notes: form.notes,
+  });
 
-  const startDate = form.startDate.trim();
-  const endDate = form.endDate.trim();
-  if (!isCalendarDate(startDate)) {
-    issues.startDate = "请选择合法的开始日期";
-  }
-  if (!isCalendarDate(endDate)) {
-    issues.endDate = "请选择合法的结束日期";
-  }
-  if (isCalendarDate(startDate) && isCalendarDate(endDate) && startDate > endDate) {
-    issues.endDate = "结束日期不能早于开始日期";
-  }
-
-  const renterLabel = form.renterLabel.trim();
-  if (form.occupancyType === "rental" && renterLabel.length === 0) {
-    issues.renterLabel = "租客出租时必须填写租客标识（昵称/QQ/微信）";
-  }
-
-  const firstIssue = Object.values(issues)[0];
-  if (firstIssue) {
+  if (!parsed.success) {
+    const issues: Record<string, string> = {};
+    for (const issue of parsed.error.issues) {
+      const field = issue.path.join(".") || "form";
+      if (!issues[field]) {
+        issues[field] = issue.message;
+      }
+    }
+    const firstIssue = Object.values(issues)[0] ?? "表单填写有误，请检查";
     return { ok: false, issues, message: firstIssue };
   }
 
-  const trimmedNotes = form.notes.trim();
-  return {
-    ok: true,
-    payload: {
-      costumeId,
-      startDate,
-      endDate,
-      occupancyType: form.occupancyType,
-      renterLabel,
-      rentalStatus: form.rentalStatus,
-      notes: trimmedNotes.length > 0 ? trimmedNotes : null,
-    },
-  };
+  return { ok: true, payload: parsed.data };
 }
 
 export function ScheduleManager({
@@ -168,10 +149,11 @@ export function ScheduleManager({
   const router = useRouter();
   const [blocks, setBlocks] = useState<AdminScheduleBlock[]>(initialBlocks);
   const [counts, setCounts] = useState<AdminScheduleCounts>(initialCounts);
-  const [filters, setFilters] = useState(initialFilters);
+  const [filters, setFilters] = useState<ScheduleFilters>(initialFilters);
   const [loadingList, setLoadingList] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const listAbortRef = useRef<AbortController | null>(null);
 
   const [modalMode, setModalMode] = useState<ModalMode>({ kind: "closed" });
   const [form, setForm] = useState<ScheduleFormState>({
@@ -189,43 +171,53 @@ export function ScheduleManager({
   const [deletePending, setDeletePending] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const fetchFilteredBlocks = useCallback(
-    async (nextFilters: {
-      costumeId: string;
-      month: string;
-      status: "all" | RentalStatus;
-      occupancyType: "all" | OccupancyType;
-    }) => {
-      setLoadingList(true);
-      setListError(null);
-      try {
-        const params = buildScheduleQueryParams(nextFilters);
-        const queryStr = params.toString();
-        const response = await fetch(
-          queryStr ? `/api/admin/schedule?${queryStr}` : "/api/admin/schedule",
-          { cache: "no-store" }
-        );
-        if (!response.ok) {
-          throw new Error("加载排期列表失败，请刷新重试");
-        }
-        const parsed = adminScheduleListResponseSchema.safeParse(
-          await response.json().catch(() => null)
-        );
-        if (!parsed.success) {
-          throw new Error("排期数据格式异常，请刷新重试");
-        }
-        setBlocks(parsed.data.items);
-        setCounts(parsed.data.counts);
-      } catch (err: unknown) {
-        setListError(
-          err instanceof Error && err.message ? err.message : "网络异常，排期列表加载失败"
-        );
-      } finally {
+  useEffect(() => {
+    return () => {
+      listAbortRef.current?.abort();
+    };
+  }, []);
+
+  const fetchFilteredBlocks = useCallback(async (nextFilters: ScheduleFilters) => {
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
+
+    setLoadingList(true);
+    setListError(null);
+    try {
+      const params = buildScheduleQueryParams(nextFilters);
+      const queryStr = params.toString();
+      const response = await fetch(
+        queryStr ? `/api/admin/schedule?${queryStr}` : "/api/admin/schedule",
+        { cache: "no-store", signal: controller.signal }
+      );
+      if (!response.ok) {
+        throw new Error("加载排期列表失败，请刷新重试");
+      }
+      const parsed = adminScheduleListResponseSchema.safeParse(
+        await response.json().catch(() => null)
+      );
+      if (!parsed.success) {
+        throw new Error("排期数据格式异常，请刷新重试");
+      }
+      if (controller.signal.aborted) {
+        return;
+      }
+      setBlocks(parsed.data.items);
+      setCounts(parsed.data.counts);
+    } catch (err: unknown) {
+      if (controller.signal.aborted) {
+        return;
+      }
+      setListError(
+        err instanceof Error && err.message ? err.message : "网络异常，排期列表加载失败"
+      );
+    } finally {
+      if (listAbortRef.current === controller) {
         setLoadingList(false);
       }
-    },
-    []
-  );
+    }
+  }, []);
 
   function applyFilters(nextFilters: {
     costumeId: string;
@@ -531,10 +523,11 @@ export function ScheduleManager({
               data-testid="schedule-filter-occupancy"
               value={filters.occupancyType}
               onChange={(event) => {
-                const value = event.target.value;
-                const nextType =
-                  value === "rental" || value === "self_use" ? value : "all";
-                applyFilters({ ...filters, occupancyType: nextType });
+                const parsed = occupancyTypeSchema.safeParse(event.target.value);
+                applyFilters({
+                  ...filters,
+                  occupancyType: parsed.success ? parsed.data : "all",
+                });
               }}
               className="mt-1 block min-h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--canvas)] px-3 text-xs font-medium text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-white sm:text-sm"
             >
@@ -851,6 +844,9 @@ export function ScheduleManager({
                   />
                 </div>
               </div>
+              {fieldIssues.startDate ? (
+                <p className="text-xs font-medium text-rose-700">{fieldIssues.startDate}</p>
+              ) : null}
               {fieldIssues.endDate ? (
                 <p className="text-xs font-medium text-rose-700">{fieldIssues.endDate}</p>
               ) : null}
@@ -868,9 +864,9 @@ export function ScheduleManager({
                     data-testid="schedule-input-occupancy"
                     value={form.occupancyType}
                     onChange={(event) => {
-                      const val = event.target.value;
-                      if (val === "rental" || val === "self_use") {
-                        setForm((prev) => ({ ...prev, occupancyType: val }));
+                      const parsed = occupancyTypeSchema.safeParse(event.target.value);
+                      if (parsed.success) {
+                        setForm((prev) => ({ ...prev, occupancyType: parsed.data }));
                       }
                     }}
                     className="mt-1 block min-h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--canvas)] px-3 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-white"
@@ -895,11 +891,9 @@ export function ScheduleManager({
                     data-testid="schedule-input-status"
                     value={form.rentalStatus}
                     onChange={(event) => {
-                      const matched = RENTAL_STATUSES.find(
-                        (item) => item === event.target.value
-                      );
-                      if (matched) {
-                        setForm((prev) => ({ ...prev, rentalStatus: matched }));
+                      const parsed = rentalStatusSchema.safeParse(event.target.value);
+                      if (parsed.success) {
+                        setForm((prev) => ({ ...prev, rentalStatus: parsed.data }));
                       }
                     }}
                     className="mt-1 block min-h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--canvas)] px-3 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-white"
@@ -962,6 +956,9 @@ export function ScheduleManager({
                   placeholder="例如：顺丰单号 SF123456，含假发与头饰"
                   className="mt-1 block w-full rounded-xl border border-[var(--border)] bg-[var(--canvas)] px-3.5 py-2.5 text-sm leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--accent)] focus:bg-white"
                 />
+                {fieldIssues.notes ? (
+                  <p className="mt-1 text-xs font-medium text-rose-700">{fieldIssues.notes}</p>
+                ) : null}
               </div>
 
               {formStatus.kind === "error" ? (

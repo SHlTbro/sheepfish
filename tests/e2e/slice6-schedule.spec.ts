@@ -5,6 +5,7 @@ import { runMigrations } from "@/db/migrate";
 import { ensureBootstrapAdmin } from "@/domain/auth";
 import { createCostume } from "@/domain/costume";
 import { ensureDefaultProfile } from "@/domain/profile";
+import { publicCostumeScheduleResponseSchema } from "@/domain/schedule-shared";
 import { addCalendarDays, getShanghaiToday } from "@/lib/calendar-date";
 import { truncateAllTables } from "../integration/helpers/test-env";
 
@@ -230,6 +231,10 @@ test.describe("Slice 6 Schedule workbench, btree_gist overlap rejection & saniti
     await expect(anonPage.getByTestId("public-availability-calendar")).toBeVisible();
     await anonPage.getByTestId("calendar-month-input").fill("2026-05");
     await expect(anonPage.getByTestId("calendar-month-label")).toHaveText("2026年5月");
+    await anonPage.getByTestId("calendar-next-month").click();
+    await expect(anonPage.getByTestId("calendar-month-label")).toHaveText("2026年6月");
+    await anonPage.getByTestId("calendar-prev-month").click();
+    await expect(anonPage.getByTestId("calendar-month-label")).toHaveText("2026年5月");
     await expect(anonPage.getByTestId("calendar-day-2026-05-01")).toHaveAttribute("data-status", "occupied");
     await expect(anonPage.getByTestId("calendar-day-2026-05-02")).toHaveAttribute("data-status", "occupied");
     await expect(anonPage.getByTestId("calendar-day-2026-05-03")).toHaveAttribute("data-status", "occupied");
@@ -239,21 +244,26 @@ test.describe("Slice 6 Schedule workbench, btree_gist overlap rejection & saniti
       await assertNoHorizontalOverflow(anonPage);
     }
 
-    const ssrHtmlRes = await anonPage.request.get(`${baseURL}/costumes/furina-schedule-e2e`);
+    const [homeHtmlRes, ssrHtmlRes, publicScheduleRes] = await Promise.all([
+      anonPage.request.get(`${baseURL}/`),
+      anonPage.request.get(`${baseURL}/costumes/furina-schedule-e2e`),
+      anonPage.request.get(
+        `${baseURL}/api/public/costumes/furina-schedule-e2e/schedule?month=2026-05`
+      ),
+    ]);
+    const homeHtml = await homeHtmlRes.text();
     const ssrHtml = await ssrHtmlRes.text();
-    const publicScheduleRes = await anonPage.request.get(
-      `${baseURL}/api/public/costumes/furina-schedule-e2e/schedule?month=2026-05`
-    );
     expect(publicScheduleRes.status()).toBe(200);
-    const publicScheduleJson = (await publicScheduleRes.json()) as {
-      spans: Array<Record<string, unknown>>;
-    };
+    const publicScheduleJson = publicCostumeScheduleResponseSchema.parse(
+      await publicScheduleRes.json()
+    );
     expect(publicScheduleJson.spans).toEqual([
       { startDate: "2026-05-01", endDate: "2026-05-03" },
     ]);
 
     const bodyText = await anonPage.locator("body").innerText();
     const combinedPublic = [
+      homeHtml,
       bodyText,
       ssrHtml,
       JSON.stringify(publicScheduleJson),
@@ -265,6 +275,7 @@ test.describe("Slice 6 Schedule workbench, btree_gist overlap rejection & saniti
       "SF9988776655",
       "deposit_paid",
       "security_paid",
+      "shipped",
       "renterLabel",
       "occupancyType",
       "rentalStatus",

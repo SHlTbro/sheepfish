@@ -6,6 +6,8 @@ import {
 import {
   occupancyTypeSchema,
   rentalStatusSchema,
+  type OccupancyType,
+  type RentalStatus,
 } from "@/domain/schedule-shared";
 import { requireAdminApi } from "@/lib/admin-auth";
 import { parseCalendarMonth } from "@/lib/calendar-date";
@@ -47,12 +49,30 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 
   const rawStatus = searchParams.get("status");
-  const parsedStatus = rentalStatusSchema.safeParse(rawStatus);
-  const rentalStatus = parsedStatus.success ? parsedStatus.data : "all";
+  let rentalStatus: "all" | RentalStatus = "all";
+  if (rawStatus !== null) {
+    const trimmedStatus = rawStatus.trim();
+    if (trimmedStatus && trimmedStatus !== "all") {
+      const parsedStatus = rentalStatusSchema.safeParse(trimmedStatus);
+      if (!parsedStatus.success) {
+        return NextResponse.json({ error: "出租状态筛选参数无效" }, { status: 400 });
+      }
+      rentalStatus = parsedStatus.data;
+    }
+  }
 
   const rawOccupancy = searchParams.get("occupancyType");
-  const parsedOccupancy = occupancyTypeSchema.safeParse(rawOccupancy);
-  const occupancyType = parsedOccupancy.success ? parsedOccupancy.data : "all";
+  let occupancyType: "all" | OccupancyType = "all";
+  if (rawOccupancy !== null) {
+    const trimmedOccupancy = rawOccupancy.trim();
+    if (trimmedOccupancy && trimmedOccupancy !== "all") {
+      const parsedOccupancy = occupancyTypeSchema.safeParse(trimmedOccupancy);
+      if (!parsedOccupancy.success) {
+        return NextResponse.json({ error: "占用类型筛选参数无效" }, { status: 400 });
+      }
+      occupancyType = parsedOccupancy.data;
+    }
+  }
 
   const runtime = await getRuntime();
   const result = await listAdminScheduleBlocks({

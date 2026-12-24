@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getPublicCostumeSchedule } from "@/domain/schedule";
-import { parseCalendarMonth } from "@/lib/calendar-date";
+import { parseCalendarMonth, type CalendarMonth } from "@/lib/calendar-date";
 import { getRuntime } from "@/lib/runtime";
 
 export const dynamic = "force-dynamic";
@@ -12,8 +12,8 @@ export async function GET(
   const { slug } = await context.params;
   const rawMonth = request.nextUrl.searchParams.get("month");
 
-  let month: string | undefined;
-  if (rawMonth !== null && rawMonth.trim().length > 0) {
+  let month: CalendarMonth | undefined;
+  if (rawMonth !== null) {
     const parsedMonth = parseCalendarMonth(rawMonth);
     if (!parsedMonth) {
       return NextResponse.json(

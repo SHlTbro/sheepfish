@@ -21,7 +21,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     query: searchParams.get("q") ?? undefined,
     ipSeries: searchParams.get("ip") ?? undefined,
     sizeLabel: searchParams.get("size") ?? undefined,
-    availableSoonOnly: searchParams.get("available") === "soon",
+    availableSoonOnly: (searchParams.get("available") ?? "").trim() === "soon",
     page: parseOptionalInt(searchParams.get("page")),
     pageSize: parseOptionalInt(searchParams.get("pageSize")),
   });

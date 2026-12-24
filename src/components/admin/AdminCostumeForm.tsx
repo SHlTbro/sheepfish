@@ -17,6 +17,7 @@ import type { CostumePublishStatus } from "@/db/schema";
 import type { UpcomingCostumeScheduleSummary } from "@/domain/schedule";
 import {
   formatScheduleDateRange,
+  OCCUPANCY_TYPE_LABELS,
   RENTAL_STATUS_LABELS,
 } from "@/domain/schedule-shared";
 import {
@@ -846,8 +847,12 @@ export function AdminCostumeForm(props: AdminCostumeFormProps) {
                   ? `最近档期：${formatScheduleDateRange(
                       props.scheduleSummary.nextBlock.startDate,
                       props.scheduleSummary.nextBlock.endDate
-                    )}（${RENTAL_STATUS_LABELS[props.scheduleSummary.nextBlock.rentalStatus]}）`
-                  : "当前暂无未结束排期块，可前往排期工作台手动锁档。"}
+                    )}（${
+                      props.scheduleSummary.nextBlock.occupancyType === "self_use"
+                        ? OCCUPANCY_TYPE_LABELS.self_use
+                        : RENTAL_STATUS_LABELS[props.scheduleSummary.nextBlock.rentalStatus]
+                    }）`
+                  : "当前暂无未完结排期块，可前往排期工作台手动锁档。"}
               </p>
             </div>
             <Link

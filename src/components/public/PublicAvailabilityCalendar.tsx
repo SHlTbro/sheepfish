@@ -50,6 +50,10 @@ export function PublicAvailabilityCalendar({
   const isInitialRenderRef = useRef(true);
 
   useEffect(() => {
+    setSpans(initialSpans);
+  }, [initialSpans]);
+
+  useEffect(() => {
     if (isInitialRenderRef.current && month === initialMonth && reloadNonce === 0) {
       isInitialRenderRef.current = false;
       return;
@@ -87,6 +91,7 @@ export function PublicAvailabilityCalendar({
         if (controller.signal.aborted) {
           return;
         }
+        setSpans([]);
         const message =
           err instanceof Error && err.message
             ? err.message
@@ -219,7 +224,7 @@ export function PublicAvailabilityCalendar({
         <div
           role="alert"
           data-testid="calendar-error"
-          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700"
+          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs font-medium text-rose-700"
         >
           <span className="inline-flex items-center gap-1.5">
             <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -234,8 +239,7 @@ export function PublicAvailabilityCalendar({
             <span>重试</span>
           </button>
         </div>
-      ) : null}
-
+      ) : (
       <div className="mt-3 grid grid-cols-7 gap-1 text-center sm:gap-1.5">
         {WEEKDAY_HEADERS.map((weekday) => (
           <div
@@ -278,6 +282,7 @@ export function PublicAvailabilityCalendar({
           );
         })}
       </div>
+      )}
 
       <p className="mt-4 rounded-2xl bg-[var(--canvas)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--muted)]">
         排期实时同步且严格脱敏。看中「可约」日期后，直接点击右下角「联系租衣」即可一键复制本套服装名并加 QQ / 微信沟通档期，无需任何前置门槛。

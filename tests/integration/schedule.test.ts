@@ -9,6 +9,7 @@ import {
   createScheduleBlock,
   deleteScheduleBlock,
   getPublicCostumeSchedule,
+  getUpcomingScheduleSummaryForCostume,
   listAdminScheduleBlocks,
   updateScheduleBlock,
 } from "@/domain/schedule";
@@ -795,5 +796,161 @@ describe("Schedule Route Handler integration seam", () => {
     const soonAfterDeleteJson = await soonAfterDeleteRes.json();
     expect(soonAfterDeleteJson.total).toBe(1);
     expect(soonAfterDeleteJson.items[0].availableSoon).toBe(true);
+  });
+
+  it("enforces interrogate and code-review regressions: raw PG 23P01, bogus filter 400, blank month 400, archived 404, Chinese Zod errors, available=soon trim, and completed exclusion from upcoming summary", async () => {
+    const cookie = await loginAsAdmin();
+    const rt = await getRuntime();
+    const costume = await createCostume({
+      db: rt.db,
+      input: {
+        slug: "regression-active-costume",
+        title: "回归测试服",
+        characterName: "芙宁娜",
+        ipSeries: "原神",
+        sizeLabel: "S",
+        baseRentPrice: 120,
+        depositAmount: 30,
+        securityDepositAmount: 200,
+        publishStatus: "published",
+        sortOrder: 1,
+        descriptionNotes: "",
+      },
+    });
+    const archived = await createCostume({
+      db: rt.db,
+      input: {
+        slug: "regression-archived-costume",
+        title: "已归档测试服",
+        characterName: "纳西妲",
+        ipSeries: "原神",
+        sizeLabel: "M",
+        baseRentPrice: 100,
+        depositAmount: 20,
+        securityDepositAmount: 150,
+        publishStatus: "archived",
+        sortOrder: 2,
+        descriptionNotes: "",
+      },
+    });
+    expect(costume.ok).toBe(true);
+    expect(archived.ok).toBe(true);
+    if (!costume.ok || !archived.ok) return;
+
+    const today = getShanghaiToday();
+    const seedRes = await createScheduleBlock({
+      db: rt.db,
+      input: {
+        costumeId: costume.costume.id,
+        startDate: addCalendarDays(today, 2),
+        endDate: addCalendarDays(today, 3),
+        occupancyType: "rental",
+        renterLabel: "已完结测试",
+        rentalStatus: "completed",
+      },
+    });
+    expect(seedRes.ok).toBe(true);
+
+    const summary = await getUpcomingScheduleSummaryForCostume({
+      db: rt.db,
+      costumeId: costume.costume.id,
+    });
+    expect(summary.upcomingCount).toBe(0);
+    expect(summary.nextBlock).toBeNull();
+
+    let rawPgCode: string | null = null;
+    try {
+      await rt.db.execute(
+        sql`INSERT INTO schedule_blocks (costume_id, start_date, end_date, occupancy_type, renter_label, rental_status)
+            VALUES (${costume.costume.id}, ${addCalendarDays(today, 3)}, ${addCalendarDays(today, 4)}, 'rental', 'raw-sql-overlap', 'deposit_paid')`
+      );
+    } catch (err: unknown) {
+      if (typeof err === "object" && err !== null) {
+        if ("code" in err && typeof err.code === "string") {
+          rawPgCode = err.code;
+        } else if (
+          "cause" in err &&
+          typeof err.cause === "object" &&
+          err.cause !== null &&
+          "code" in err.cause &&
+          typeof err.cause.code === "string"
+        ) {
+          rawPgCode = err.cause.code;
+        }
+      }
+    }
+    expect(rawPgCode).toBe("23P01");
+
+    const bogusStatusRes = await listAdminScheduleRoute(
+      new NextRequest("http://localhost:3000/api/admin/schedule?status=bogus", {
+        headers: { cookie },
+      })
+    );
+    expect(bogusStatusRes.status).toBe(400);
+
+    const bogusOccupancyRes = await listAdminScheduleRoute(
+      new NextRequest("http://localhost:3000/api/admin/schedule?occupancyType=bogus", {
+        headers: { cookie },
+      })
+    );
+    expect(bogusOccupancyRes.status).toBe(400);
+
+    const blankMonthRes = await getPublicCostumeScheduleRoute(
+      new NextRequest(
+        "http://localhost:3000/api/public/costumes/regression-active-costume/schedule?month=%20%20%20"
+      ),
+      { params: Promise.resolve({ slug: "regression-active-costume" }) }
+    );
+    expect(blankMonthRes.status).toBe(400);
+
+    const archivedRes = await getPublicCostumeScheduleRoute(
+      new NextRequest(
+        "http://localhost:3000/api/public/costumes/regression-archived-costume/schedule?month=2026-05"
+      ),
+      { params: Promise.resolve({ slug: "regression-archived-costume" }) }
+    );
+    expect(archivedRes.status).toBe(404);
+
+    const emptyPostRes = await createAdminScheduleRoute(
+      new NextRequest("http://localhost:3000/api/admin/schedule", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie },
+        body: JSON.stringify({}),
+      })
+    );
+    expect(emptyPostRes.status).toBe(400);
+    const emptyPostText = await emptyPostRes.text();
+    expect(emptyPostText).toMatch(/[\u4e00-\u9fa5]/);
+    expect(emptyPostText).not.toContain("Required");
+
+    const missingRenterRes = await createAdminScheduleRoute(
+      new NextRequest("http://localhost:3000/api/admin/schedule", {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie },
+        body: JSON.stringify({
+          costumeId: costume.costume.id,
+          startDate: "2026-09-01",
+          endDate: "2026-09-02",
+          occupancyType: "rental",
+          renterLabel: "   ",
+        }),
+      })
+    );
+    expect(missingRenterRes.status).toBe(400);
+
+    const soonTrimRes = await listPublicCostumesRoute(
+      new NextRequest("http://localhost:3000/api/public/costumes?available=soon%20")
+    );
+    expect(soonTrimRes.status).toBe(200);
+    const soonTrimText = await soonTrimRes.text();
+    expect(soonTrimText).not.toContain("regression-active-costume");
+
+    await expect(
+      getPublicCostumeSchedule({
+        db: rt.db,
+        slug: "regression-active-costume",
+        month: "2026-13",
+      })
+    ).rejects.toThrow("Invalid calendar month");
   });
 });
