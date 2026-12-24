@@ -34,6 +34,7 @@ export default async function WardrobeHomePage(props: {
   const query = readParam(rawParams, "q").trim();
   const ipSeries = readParam(rawParams, "ip").trim();
   const sizeLabel = readParam(rawParams, "size").trim();
+  const availableSoonOnly = readParam(rawParams, "available").trim() === "soon";
   const page = parsePageParam(readParam(rawParams, "page"));
 
   const lookbook = await listPublicCostumes({
@@ -41,6 +42,7 @@ export default async function WardrobeHomePage(props: {
     query,
     ipSeries,
     sizeLabel,
+    availableSoonOnly,
     page,
     pageSize: DEFAULT_PUBLIC_PAGE_SIZE,
   });
@@ -159,7 +161,7 @@ export default async function WardrobeHomePage(props: {
             page={lookbook.page}
             totalPages={lookbook.totalPages}
             filterOptions={lookbook.filterOptions}
-            activeFilters={{ query, ipSeries, sizeLabel }}
+            activeFilters={{ query, ipSeries, sizeLabel, availableSoonOnly }}
           />
         )}
       </section>

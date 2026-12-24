@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { CostumePublishStatus } from "@/lib/costume-shared";
+import type { CostumePublishStatus } from "@/db/schema";
 
 export const OCCUPANCY_TYPES = ["rental", "self_use"] as const;
 export type OccupancyType = (typeof OCCUPANCY_TYPES)[number];

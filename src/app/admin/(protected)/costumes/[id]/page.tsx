@@ -9,6 +9,7 @@ import type {
   SerializableAdminCostumeMedia,
   SerializableAdminExternalVideoLink,
 } from "@/domain/costume-media-shared";
+import { getUpcomingScheduleSummaryForCostume } from "@/domain/schedule";
 import { requireAdminPage } from "@/lib/admin-auth";
 import { parsePositiveIntId, type SerializableAdminCostume } from "@/lib/costume-shared";
 import { getRuntime } from "@/lib/runtime";
@@ -28,7 +29,10 @@ export default async function AdminEditCostumePage(props: {
   }
 
   const runtime = await getRuntime();
-  const costume = await getAdminCostumeById({ db: runtime.db, id });
+  const [costume, scheduleSummary] = await Promise.all([
+    getAdminCostumeById({ db: runtime.db, id }),
+    getUpcomingScheduleSummaryForCostume({ db: runtime.db, costumeId: id }),
+  ]);
   if (!costume) {
     notFound();
   }
@@ -70,7 +74,11 @@ export default async function AdminEditCostumePage(props: {
 
   return (
     <div className="space-y-6">
-      <AdminCostumeForm mode="edit" initialCostume={serializable} />
+      <AdminCostumeForm
+        mode="edit"
+        initialCostume={serializable}
+        scheduleSummary={scheduleSummary}
+      />
       <CostumeMediaManager
         costumeId={costume.id}
         initialGalleryPhotos={serializableGallery}

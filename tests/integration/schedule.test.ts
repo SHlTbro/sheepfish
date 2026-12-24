@@ -164,7 +164,9 @@ describe("Schedule Block domain service seam (real PostgreSQL + btree_gist)", ()
     expect(missingRenter.ok).toBe(false);
     if (!missingRenter.ok) {
       expect(missingRenter.code).toBe("VALIDATION_ERROR");
-      expect(missingRenter.issues.renterLabel).toBeTruthy();
+      if (missingRenter.code === "VALIDATION_ERROR") {
+        expect(missingRenter.issues.renterLabel).toBeTruthy();
+      }
     }
 
     const selfUseNoRenter = await createScheduleBlock({

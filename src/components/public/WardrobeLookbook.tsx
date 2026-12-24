@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  CalendarCheck2,
   ChevronLeft,
   ChevronRight,
   Film,
@@ -23,6 +24,7 @@ interface WardrobeLookbookProps {
     query: string;
     ipSeries: string;
     sizeLabel: string;
+    availableSoonOnly: boolean;
   };
 }
 
@@ -30,6 +32,7 @@ function buildLookbookHref(params: {
   query?: string;
   ipSeries?: string;
   sizeLabel?: string;
+  availableSoonOnly?: boolean;
   page?: number;
 }): string {
   const search = new URLSearchParams();
@@ -37,6 +40,7 @@ function buildLookbookHref(params: {
   if (q) search.set("q", q);
   if (params.ipSeries) search.set("ip", params.ipSeries);
   if (params.sizeLabel) search.set("size", params.sizeLabel);
+  if (params.availableSoonOnly) search.set("available", "soon");
   if (params.page && params.page > 1) search.set("page", String(params.page));
   const qs = search.toString();
   return qs ? `/?${qs}` : "/";
@@ -58,7 +62,10 @@ export function WardrobeLookbook({
   }, [activeFilters.query]);
 
   const hasActiveFilters = Boolean(
-    activeFilters.query || activeFilters.ipSeries || activeFilters.sizeLabel
+    activeFilters.query ||
+      activeFilters.ipSeries ||
+      activeFilters.sizeLabel ||
+      activeFilters.availableSoonOnly
   );
   const hasStaleIpFilter = Boolean(
     activeFilters.ipSeries && !filterOptions.ipSeriesList.includes(activeFilters.ipSeries)
@@ -71,6 +78,7 @@ export function WardrobeLookbook({
     query?: string;
     ipSeries?: string;
     sizeLabel?: string;
+    availableSoonOnly?: boolean;
     page?: number;
   }) {
     const href = buildLookbookHref(next);
@@ -83,6 +91,7 @@ export function WardrobeLookbook({
       query: searchInput,
       ipSeries: activeFilters.ipSeries,
       sizeLabel: activeFilters.sizeLabel,
+      availableSoonOnly: activeFilters.availableSoonOnly,
       page: 1,
     });
   }
@@ -139,6 +148,7 @@ export function WardrobeLookbook({
                   query: searchInput,
                   ipSeries: event.target.value,
                   sizeLabel: activeFilters.sizeLabel,
+                  availableSoonOnly: activeFilters.availableSoonOnly,
                   page: 1,
                 })
               }
@@ -172,6 +182,7 @@ export function WardrobeLookbook({
                   query: searchInput,
                   ipSeries: activeFilters.ipSeries,
                   sizeLabel: event.target.value,
+                  availableSoonOnly: activeFilters.availableSoonOnly,
                   page: 1,
                 })
               }
@@ -190,6 +201,29 @@ export function WardrobeLookbook({
               ))}
             </select>
           </div>
+
+          <button
+            type="button"
+            aria-pressed={activeFilters.availableSoonOnly}
+            onClick={() =>
+              navigateWithFilters({
+                query: searchInput,
+                ipSeries: activeFilters.ipSeries,
+                sizeLabel: activeFilters.sizeLabel,
+                availableSoonOnly: !activeFilters.availableSoonOnly,
+                page: 1,
+              })
+            }
+            data-testid="lookbook-available-soon-toggle"
+            className={`col-span-2 inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-xs font-semibold transition sm:col-span-1 sm:text-sm ${
+              activeFilters.availableSoonOnly
+                ? "border-emerald-500 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
+                : "border-[var(--border)] bg-[var(--canvas)] text-[var(--ink)] hover:border-emerald-400 hover:text-emerald-700"
+            }`}
+          >
+            <CalendarCheck2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>近期可约</span>
+          </button>
 
           {hasActiveFilters ? (
             <button
@@ -317,12 +351,24 @@ export function WardrobeLookbook({
                     </div>
                   </div>
 
-                  <div className="flex min-w-0 flex-1 flex-col justify-between p-3 sm:p-3.5">
+                    <div className="flex min-w-0 flex-1 flex-col justify-between p-3 sm:p-3.5">
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-[var(--accent-strong)]">
-                        {item.characterName}
-                      </p>
-                      <h3 className="mt-0.5 line-clamp-2 break-words text-sm font-bold leading-snug text-[var(--ink)] group-hover:text-[var(--accent-strong)]">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <p className="min-w-0 truncate text-xs font-semibold text-[var(--accent-strong)]">
+                          {item.characterName}
+                        </p>
+                        <span
+                          data-testid={`costume-availability-badge-${item.slug}`}
+                          className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${
+                            item.availableSoon
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                              : "border-amber-200 bg-amber-50 text-amber-700"
+                          }`}
+                        >
+                          {item.availableSoon ? "近期可约" : "近期有档期"}
+                        </span>
+                      </div>
+                      <h3 className="mt-1 line-clamp-2 break-words text-sm font-bold leading-snug text-[var(--ink)] group-hover:text-[var(--accent-strong)]">
                         {item.title}
                       </h3>
                     </div>
@@ -347,6 +393,7 @@ export function WardrobeLookbook({
                     query: activeFilters.query,
                     ipSeries: activeFilters.ipSeries,
                     sizeLabel: activeFilters.sizeLabel,
+                    availableSoonOnly: activeFilters.availableSoonOnly,
                     page: page - 1,
                   })}
                   data-testid="lookbook-prev-page"
@@ -375,6 +422,7 @@ export function WardrobeLookbook({
                     query: activeFilters.query,
                     ipSeries: activeFilters.ipSeries,
                     sizeLabel: activeFilters.sizeLabel,
+                    availableSoonOnly: activeFilters.availableSoonOnly,
                     page: page + 1,
                   })}
                   data-testid="lookbook-next-page"

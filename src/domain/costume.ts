@@ -6,6 +6,7 @@ import {
   costumeMedia,
   costumes,
   externalVideoLinks,
+  scheduleBlocks,
   type CostumePublishStatus,
   type CostumeRow,
 } from "@/db/schema";
@@ -18,6 +19,10 @@ import type {
   PublicCostumeMediaItem,
   PublicExternalVideoLink,
 } from "@/domain/costume-media-shared";
+import {
+  getSoonAvailabilityWindow,
+  type CalendarDate,
+} from "@/lib/calendar-date";
 import { COSTUME_SLUG_REGEX, isValidInt32Id } from "@/lib/costume-shared";
 import { extractZodFieldIssues, noNulString } from "@/lib/validation";
 import type { ObjectStorageAdapter } from "@/storage/adapter";
@@ -97,6 +102,7 @@ export type PublicCostumeSummary = Pick<
 > & {
   coverImageUrl: string | null;
   hasShortClip: boolean;
+  availableSoon: boolean;
 };
 
 export type PublicCostumeDetail = Pick<
@@ -165,7 +171,10 @@ export type DeleteCostumeResult =
 
 function toPublicCostumeSummary(
   row: CostumeRow,
-  mediaSummary?: { coverImageUrl: string | null; hasShortClip: boolean }
+  options: {
+    mediaSummary?: { coverImageUrl: string | null; hasShortClip: boolean };
+    availableSoon: boolean;
+  }
 ): PublicCostumeSummary {
   return {
     slug: row.slug,
@@ -177,8 +186,9 @@ function toPublicCostumeSummary(
     depositAmount: row.depositAmount,
     securityDepositAmount: row.securityDepositAmount,
     sortOrder: row.sortOrder,
-    coverImageUrl: mediaSummary?.coverImageUrl ?? null,
-    hasShortClip: mediaSummary?.hasShortClip ?? false,
+    coverImageUrl: options.mediaSummary?.coverImageUrl ?? null,
+    hasShortClip: options.mediaSummary?.hasShortClip ?? false,
+    availableSoon: options.availableSoon,
   };
 }
 
@@ -250,6 +260,8 @@ export async function listPublicCostumes(params: {
   query?: string;
   ipSeries?: string;
   sizeLabel?: string;
+  availableSoonOnly?: boolean;
+  referenceDate?: CalendarDate;
   page?: number;
   pageSize?: number;
 }): Promise<PublicCostumeListResult> {
@@ -262,6 +274,14 @@ export async function listPublicCostumes(params: {
     normalizePositiveInt(params.pageSize, DEFAULT_PUBLIC_PAGE_SIZE)
   );
 
+  const soonWindow = getSoonAvailabilityWindow(params.referenceDate);
+  const availableSoonExpr = sql<boolean>`NOT EXISTS (
+    SELECT 1 FROM ${scheduleBlocks} AS "sb"
+    WHERE "sb"."costume_id" = "costumes"."id"
+      AND "sb"."start_date" <= ${soonWindow.endDate}
+      AND "sb"."end_date" >= ${soonWindow.startDate}
+  )`;
+
   const conditions: SQL[] = [eq(costumes.publishStatus, "published")];
   const searchCond = buildSearchCondition(query);
   if (searchCond) {
@@ -273,6 +293,9 @@ export async function listPublicCostumes(params: {
   if (sizeLabel) {
     conditions.push(eq(costumes.sizeLabel, sizeLabel));
   }
+  if (params.availableSoonOnly) {
+    conditions.push(availableSoonExpr);
+  }
 
   const whereClause = and(...conditions);
   const offset = (page - 1) * pageSize;
@@ -283,7 +306,10 @@ export async function listPublicCostumes(params: {
       .from(costumes)
       .where(whereClause),
     params.db
-      .select()
+      .select({
+        costume: costumes,
+        availableSoon: availableSoonExpr,
+      })
       .from(costumes)
       .where(whereClause)
       .orderBy(asc(costumes.sortOrder), desc(costumes.createdAt), desc(costumes.id))
@@ -305,11 +331,16 @@ export async function listPublicCostumes(params: {
   const totalPages = total === 0 ? 0 : Math.ceil(total / pageSize);
   const mediaSummaryMap = await listCostumeMediaSummaryMap({
     db: params.db,
-    costumeIds: rows.map((row) => row.id),
+    costumeIds: rows.map((entry) => entry.costume.id),
   });
 
   return {
-    items: rows.map((row) => toPublicCostumeSummary(row, mediaSummaryMap.get(row.id))),
+    items: rows.map((entry) =>
+      toPublicCostumeSummary(entry.costume, {
+        mediaSummary: mediaSummaryMap.get(entry.costume.id),
+        availableSoon: Boolean(entry.availableSoon),
+      })
+    ),
     total,
     page,
     pageSize,
