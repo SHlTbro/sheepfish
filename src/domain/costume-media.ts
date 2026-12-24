@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, or } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "@/db";
 import {
@@ -16,9 +16,8 @@ import {
 } from "@/domain/costume-media-shared";
 import { uploadImage, uploadShortClip, type UploadImageResult } from "@/domain/media";
 import { ensureDefaultProfile } from "@/domain/profile";
-import { isSafeHttpUrl } from "@/domain/rules";
 import { isValidInt32Id } from "@/lib/costume-shared";
-import { extractZodFieldIssues, noNulString } from "@/lib/validation";
+import { extractZodFieldIssues, isSafeHttpUrl, noNulString } from "@/lib/validation";
 import { assertSafeObjectKey, type ObjectStorageAdapter } from "@/storage/adapter";
 
 const CONTROL_OR_WHITESPACE_REGEX = /[\u0000-\u001f\u007f\s]/;
@@ -62,7 +61,7 @@ export function normalizeLinkCoverObjectKey(
   raw: string,
   costumeId: number
 ): string | null {
-  if (!raw || CONTROL_OR_WHITESPACE_REGEX.test(raw)) {
+  if (!raw || raw.startsWith("/") || CONTROL_OR_WHITESPACE_REGEX.test(raw)) {
     return null;
   }
   const prefix = linkCoverPrefixForCostume(costumeId);
@@ -77,6 +76,15 @@ export function normalizeLinkCoverObjectKey(
   }
 }
 
+function isAbsoluteMediaApiUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.pathname.startsWith("/api/media/");
+  } catch {
+    return false;
+  }
+}
+
 function isSafeLinkCoverUrl(raw: string, costumeId: number): boolean {
   if (!raw || CONTROL_OR_WHITESPACE_REGEX.test(raw)) {
     return false;
@@ -86,7 +94,10 @@ function isSafeLinkCoverUrl(raw: string, costumeId: number): boolean {
     const normalized = normalizeLinkCoverObjectKey(rawKey, costumeId);
     return normalized !== null && normalized === rawKey;
   }
-  return isSafeHttpUrl(raw);
+  if (!isSafeHttpUrl(raw)) {
+    return false;
+  }
+  return !isAbsoluteMediaApiUrl(raw);
 }
 
 function createExternalVideoLinkSchema(costumeId: number) {
@@ -136,20 +147,47 @@ function createExternalVideoLinkSchema(costumeId: number) {
         .max(9999, "排序值不能超过 9999")
         .default(0),
     })
-    .transform((value) => ({
-      ...value,
-      coverObjectKey: value.coverImageUrl ? value.coverObjectKey : null,
-    }));
+    .superRefine((value, ctx) => {
+      if (!value.coverImageUrl) {
+        if (value.coverObjectKey !== null) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["coverObjectKey"],
+            message: "未设置封面图地址时不能携带封面存储标识",
+          });
+        }
+        return;
+      }
+      if (value.coverImageUrl.startsWith("/api/media/")) {
+        const expectedKey = value.coverImageUrl.slice("/api/media/".length);
+        if (value.coverObjectKey !== expectedKey) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["coverObjectKey"],
+            message: "本地封面图地址与存储标识不一致",
+          });
+        }
+      } else if (value.coverObjectKey !== null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["coverObjectKey"],
+          message: "站外封面图链接不能携带本地存储标识",
+        });
+      }
+    });
 }
 
-async function costumeExists(db: Pick<Database, "select">, costumeId: number): Promise<boolean> {
-  if (!isValidInt32Id(costumeId)) {
+export async function costumeExists(params: {
+  db: Pick<Database, "select">;
+  costumeId: number;
+}): Promise<boolean> {
+  if (!isValidInt32Id(params.costumeId)) {
     return false;
   }
-  const rows = await db
+  const rows = await params.db
     .select({ id: costumes.id })
     .from(costumes)
-    .where(eq(costumes.id, costumeId))
+    .where(eq(costumes.id, params.costumeId))
     .limit(1);
   return Boolean(rows[0]);
 }
@@ -180,13 +218,15 @@ async function isLinkCoverObjectKeyReferenced(params: {
   objectKey: string;
   excludeLinkId?: number;
 }): Promise<boolean> {
+  const mediaUrl = `/api/media/${params.objectKey}`;
+  const keyMatch = or(
+    eq(externalVideoLinks.coverObjectKey, params.objectKey),
+    eq(externalVideoLinks.coverImageUrl, mediaUrl)
+  );
   const whereClause =
     params.excludeLinkId !== undefined
-      ? and(
-          eq(externalVideoLinks.coverObjectKey, params.objectKey),
-          ne(externalVideoLinks.id, params.excludeLinkId)
-        )
-      : eq(externalVideoLinks.coverObjectKey, params.objectKey);
+      ? and(keyMatch, ne(externalVideoLinks.id, params.excludeLinkId))
+      : keyMatch;
 
   const rows = await params.db
     .select({ id: externalVideoLinks.id })
@@ -322,22 +362,8 @@ export async function uploadCostumeGalleryPhoto(params: {
   watermarkEnabled: boolean;
   watermarkText?: string;
 }): Promise<UploadGalleryPhotoResult> {
-  if (!(await costumeExists(params.db, params.costumeId))) {
+  if (!(await costumeExists({ db: params.db, costumeId: params.costumeId }))) {
     return { ok: false, code: "COSTUME_NOT_FOUND" };
-  }
-
-  const existing = await params.db
-    .select({ id: costumeMedia.id, sortOrder: costumeMedia.sortOrder })
-    .from(costumeMedia)
-    .where(
-      and(
-        eq(costumeMedia.costumeId, params.costumeId),
-        eq(costumeMedia.kind, "gallery_photo")
-      )
-    );
-
-  if (existing.length >= MAX_GALLERY_PHOTOS_PER_COSTUME) {
-    return { ok: false, code: "LIMIT_EXCEEDED" };
   }
 
   const resolvedWatermark = await resolveEffectiveWatermarkText({
@@ -357,34 +383,65 @@ export async function uploadCostumeGalleryPhoto(params: {
     return uploaded;
   }
 
-  const nextSortOrder =
-    existing.length === 0
-      ? 10
-      : Math.min(9999, Math.max(...existing.map((row) => row.sortOrder)) + 10);
-
   try {
-    const inserted = await params.db
-      .insert(costumeMedia)
-      .values({
-        costumeId: params.costumeId,
-        kind: "gallery_photo",
-        objectKey: uploaded.key,
-        publicUrl: uploaded.publicUrl,
-        posterUrl: null,
-        watermarked: uploaded.watermarked,
-        mimeType: "image/webp",
-        sizeBytes: uploaded.sizeBytes,
-        width: uploaded.width,
-        height: uploaded.height,
-        sortOrder: nextSortOrder,
-      })
-      .returning();
+    const txRes = await params.db.transaction(async (tx) => {
+      const lockedCostume = await tx
+        .select({ id: costumes.id })
+        .from(costumes)
+        .where(eq(costumes.id, params.costumeId))
+        .for("update")
+        .limit(1);
+      if (!lockedCostume[0]) {
+        return { ok: false as const, code: "COSTUME_NOT_FOUND" as const };
+      }
 
-    const row = inserted[0];
-    if (!row) {
-      throw new Error("Failed to insert gallery photo record");
+      const existing = await tx
+        .select({ id: costumeMedia.id, sortOrder: costumeMedia.sortOrder })
+        .from(costumeMedia)
+        .where(
+          and(
+            eq(costumeMedia.costumeId, params.costumeId),
+            eq(costumeMedia.kind, "gallery_photo")
+          )
+        );
+
+      if (existing.length >= MAX_GALLERY_PHOTOS_PER_COSTUME) {
+        return { ok: false as const, code: "LIMIT_EXCEEDED" as const };
+      }
+
+      const nextSortOrder =
+        existing.length === 0
+          ? 10
+          : Math.min(9999, Math.max(...existing.map((row) => row.sortOrder)) + 10);
+
+      const inserted = await tx
+        .insert(costumeMedia)
+        .values({
+          costumeId: params.costumeId,
+          kind: "gallery_photo",
+          objectKey: uploaded.key,
+          publicUrl: uploaded.publicUrl,
+          posterUrl: null,
+          watermarked: uploaded.watermarked,
+          mimeType: "image/webp",
+          sizeBytes: uploaded.sizeBytes,
+          width: uploaded.width,
+          height: uploaded.height,
+          sortOrder: nextSortOrder,
+        })
+        .returning();
+
+      const row = inserted[0];
+      if (!row) {
+        throw new Error("Failed to insert gallery photo record");
+      }
+      return { ok: true as const, media: row };
+    });
+
+    if (!txRes.ok) {
+      await params.storage.deleteObject(uploaded.key).catch(() => undefined);
     }
-    return { ok: true, media: row };
+    return txRes;
   } catch (err: unknown) {
     await params.storage.deleteObject(uploaded.key).catch(() => undefined);
     throw err;
@@ -408,7 +465,7 @@ export async function uploadCostumeShortClip(params: {
   costumeId: number;
   buffer: Buffer;
 }): Promise<UploadCostumeShortClipResult> {
-  if (!(await costumeExists(params.db, params.costumeId))) {
+  if (!(await costumeExists({ db: params.db, costumeId: params.costumeId }))) {
     return { ok: false, code: "COSTUME_NOT_FOUND" };
   }
 
@@ -426,6 +483,16 @@ export async function uploadCostumeShortClip(params: {
 
   try {
     const txRes = await params.db.transaction(async (tx) => {
+      const lockedCostume = await tx
+        .select({ id: costumes.id })
+        .from(costumes)
+        .where(eq(costumes.id, params.costumeId))
+        .for("update")
+        .limit(1);
+      if (!lockedCostume[0]) {
+        return null;
+      }
+
       const existingClips = await tx
         .select()
         .from(costumeMedia)
@@ -478,6 +545,11 @@ export async function uploadCostumeShortClip(params: {
       return { row, keyToDelete };
     });
 
+    if (!txRes) {
+      await params.storage.deleteObject(uploaded.key).catch(() => undefined);
+      return { ok: false, code: "COSTUME_NOT_FOUND" };
+    }
+
     insertedRow = txRes.row;
     supersededKey = txRes.keyToDelete;
   } catch (err: unknown) {
@@ -501,7 +573,7 @@ export async function reorderCostumeGalleryPhotos(params: {
   costumeId: number;
   orderedIds: readonly number[];
 }): Promise<ReorderGalleryPhotosResult> {
-  if (!(await costumeExists(params.db, params.costumeId))) {
+  if (!(await costumeExists({ db: params.db, costumeId: params.costumeId }))) {
     return { ok: false, code: "COSTUME_NOT_FOUND" };
   }
 
@@ -652,7 +724,7 @@ export async function uploadExternalVideoLinkCover(params: {
   costumeId: number;
   buffer: Buffer;
 }): Promise<UploadLinkCoverResult> {
-  if (!(await costumeExists(params.db, params.costumeId))) {
+  if (!(await costumeExists({ db: params.db, costumeId: params.costumeId }))) {
     return { ok: false, code: "COSTUME_NOT_FOUND" };
   }
 
@@ -698,7 +770,7 @@ export async function createExternalVideoLink(params: {
   scope?: Exclude<ExternalVideoLinkScope, "global_packing">;
   input: unknown;
 }): Promise<CreateExternalLinkResult> {
-  if (!(await costumeExists(params.db, params.costumeId))) {
+  if (!(await costumeExists({ db: params.db, costumeId: params.costumeId }))) {
     return { ok: false, code: "COSTUME_NOT_FOUND" };
   }
 
@@ -713,40 +785,54 @@ export async function createExternalVideoLink(params: {
   }
 
   const scope = params.scope ?? "costume_showcase";
-  const existing = await params.db
-    .select({ id: externalVideoLinks.id })
-    .from(externalVideoLinks)
-    .where(
-      and(
-        eq(externalVideoLinks.costumeId, params.costumeId),
-        eq(externalVideoLinks.scope, scope)
-      )
-    );
+  const txRes = await params.db.transaction(async (tx) => {
+    const lockedCostume = await tx
+      .select({ id: costumes.id })
+      .from(costumes)
+      .where(eq(costumes.id, params.costumeId))
+      .for("update")
+      .limit(1);
+    if (!lockedCostume[0]) {
+      return { ok: false as const, code: "COSTUME_NOT_FOUND" as const };
+    }
 
-  if (existing.length >= MAX_EXTERNAL_LINKS_PER_COSTUME) {
-    return { ok: false, code: "LIMIT_EXCEEDED" };
-  }
+    const existing = await tx
+      .select({ id: externalVideoLinks.id })
+      .from(externalVideoLinks)
+      .where(
+        and(
+          eq(externalVideoLinks.costumeId, params.costumeId),
+          eq(externalVideoLinks.scope, scope)
+        )
+      );
 
-  const inserted = await params.db
-    .insert(externalVideoLinks)
-    .values({
-      scope,
-      costumeId: params.costumeId,
-      platform: parsed.data.platform,
-      title: parsed.data.title,
-      url: parsed.data.url,
-      shareToken: parsed.data.shareToken,
-      coverImageUrl: parsed.data.coverImageUrl,
-      coverObjectKey: parsed.data.coverObjectKey,
-      sortOrder: parsed.data.sortOrder,
-    })
-    .returning();
+    if (existing.length >= MAX_EXTERNAL_LINKS_PER_COSTUME) {
+      return { ok: false as const, code: "LIMIT_EXCEEDED" as const };
+    }
 
-  const row = inserted[0];
-  if (!row) {
-    throw new Error("Failed to insert external video link");
-  }
-  return { ok: true, link: row };
+    const inserted = await tx
+      .insert(externalVideoLinks)
+      .values({
+        scope,
+        costumeId: params.costumeId,
+        platform: parsed.data.platform,
+        title: parsed.data.title,
+        url: parsed.data.url,
+        shareToken: parsed.data.shareToken,
+        coverImageUrl: parsed.data.coverImageUrl,
+        coverObjectKey: parsed.data.coverObjectKey,
+        sortOrder: parsed.data.sortOrder,
+      })
+      .returning();
+
+    const row = inserted[0];
+    if (!row) {
+      throw new Error("Failed to insert external video link");
+    }
+    return { ok: true as const, link: row };
+  });
+
+  return txRes;
 }
 
 export type UpdateExternalLinkResult =
@@ -759,6 +845,7 @@ export async function updateExternalVideoLink(params: {
   storage: ObjectStorageAdapter;
   costumeId: number;
   linkId: number;
+  scope?: Exclude<ExternalVideoLinkScope, "global_packing">;
   input: unknown;
 }): Promise<UpdateExternalLinkResult> {
   if (!isValidInt32Id(params.costumeId) || !isValidInt32Id(params.linkId)) {
@@ -775,6 +862,7 @@ export async function updateExternalVideoLink(params: {
     };
   }
 
+  const scope = params.scope ?? "costume_showcase";
   const txRes = await params.db.transaction(async (tx) => {
     const locked = await tx
       .select()
@@ -782,7 +870,8 @@ export async function updateExternalVideoLink(params: {
       .where(
         and(
           eq(externalVideoLinks.id, params.linkId),
-          eq(externalVideoLinks.costumeId, params.costumeId)
+          eq(externalVideoLinks.costumeId, params.costumeId),
+          eq(externalVideoLinks.scope, scope)
         )
       )
       .for("update")
@@ -804,7 +893,12 @@ export async function updateExternalVideoLink(params: {
         coverObjectKey: parsed.data.coverObjectKey,
         sortOrder: parsed.data.sortOrder,
       })
-      .where(eq(externalVideoLinks.id, params.linkId))
+      .where(
+        and(
+          eq(externalVideoLinks.id, params.linkId),
+          eq(externalVideoLinks.scope, scope)
+        )
+      )
       .returning();
 
     const row = updated[0];
@@ -846,18 +940,21 @@ export async function deleteExternalVideoLink(params: {
   storage: ObjectStorageAdapter;
   costumeId: number;
   linkId: number;
+  scope?: Exclude<ExternalVideoLinkScope, "global_packing">;
 }): Promise<DeleteMediaResult> {
   if (!isValidInt32Id(params.costumeId) || !isValidInt32Id(params.linkId)) {
     return { ok: false, code: "NOT_FOUND" };
   }
 
+  const scope = params.scope ?? "costume_showcase";
   const txRes = await params.db.transaction(async (tx) => {
     const deleted = await tx
       .delete(externalVideoLinks)
       .where(
         and(
           eq(externalVideoLinks.id, params.linkId),
-          eq(externalVideoLinks.costumeId, params.costumeId)
+          eq(externalVideoLinks.costumeId, params.costumeId),
+          eq(externalVideoLinks.scope, scope)
         )
       )
       .returning();

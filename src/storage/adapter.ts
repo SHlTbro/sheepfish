@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -21,6 +22,16 @@ export interface PutObjectResult {
   publicUrl: string;
 }
 
+export interface ByteRange {
+  start: number;
+  end: number;
+}
+
+export interface StoredObjectMeta {
+  sizeBytes: number;
+  contentType: string;
+}
+
 export interface StoredObject {
   body: Buffer;
   contentType: string;
@@ -29,7 +40,8 @@ export interface StoredObject {
 export interface ObjectStorageAdapter {
   putObject(input: PutObjectInput): Promise<PutObjectResult>;
   deleteObject(key: string): Promise<void>;
-  getObject(key: string): Promise<StoredObject | null>;
+  headObject(key: string): Promise<StoredObjectMeta | null>;
+  getObject(key: string, options?: { range?: ByteRange }): Promise<StoredObject | null>;
 }
 
 const SAFE_KEY_SEGMENT = /^[a-zA-Z0-9._-]+$/;
@@ -140,7 +152,7 @@ export class LocalDiskStorageAdapter implements ObjectStorageAdapter {
     }
   }
 
-  async getObject(rawKey: string): Promise<StoredObject | null> {
+  async headObject(rawKey: string): Promise<StoredObjectMeta | null> {
     let resolved: { key: SafeObjectKey; filePath: string };
     try {
       resolved = this.resolveSafePath(rawKey);
@@ -148,6 +160,54 @@ export class LocalDiskStorageAdapter implements ObjectStorageAdapter {
       return null;
     }
     try {
+      const stat = await fs.stat(resolved.filePath);
+      if (!stat.isFile()) {
+        return null;
+      }
+      return {
+        sizeBytes: stat.size,
+        contentType: inferContentTypeFromKey(resolved.key),
+      };
+    } catch (err: unknown) {
+      const code = getErrorCode(err);
+      if (code && NOT_FOUND_FS_CODES.has(code)) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async getObject(
+    rawKey: string,
+    options?: { range?: ByteRange }
+  ): Promise<StoredObject | null> {
+    let resolved: { key: SafeObjectKey; filePath: string };
+    try {
+      resolved = this.resolveSafePath(rawKey);
+    } catch {
+      return null;
+    }
+    try {
+      if (options?.range) {
+        const length = options.range.end - options.range.start + 1;
+        if (length <= 0) {
+          return {
+            body: Buffer.alloc(0),
+            contentType: inferContentTypeFromKey(resolved.key),
+          };
+        }
+        const handle = await fs.open(resolved.filePath, "r");
+        try {
+          const buffer = Buffer.alloc(length);
+          const { bytesRead } = await handle.read(buffer, 0, length, options.range.start);
+          return {
+            body: bytesRead === length ? buffer : buffer.subarray(0, bytesRead),
+            contentType: inferContentTypeFromKey(resolved.key),
+          };
+        } finally {
+          await handle.close();
+        }
+      }
       const body = await fs.readFile(resolved.filePath);
       return {
         body,
@@ -208,7 +268,39 @@ export class S3StorageAdapter implements ObjectStorageAdapter {
     );
   }
 
-  async getObject(rawKey: string): Promise<StoredObject | null> {
+  async headObject(rawKey: string): Promise<StoredObjectMeta | null> {
+    let key: SafeObjectKey;
+    try {
+      key = assertSafeObjectKey(rawKey);
+    } catch {
+      return null;
+    }
+    try {
+      const res = await this.client.send(
+        new HeadObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+        })
+      );
+      if (typeof res.ContentLength !== "number" || res.ContentLength < 0) {
+        return null;
+      }
+      return {
+        sizeBytes: res.ContentLength,
+        contentType: res.ContentType ?? inferContentTypeFromKey(key),
+      };
+    } catch (err: unknown) {
+      if (isS3NotFoundError(err)) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async getObject(
+    rawKey: string,
+    options?: { range?: ByteRange }
+  ): Promise<StoredObject | null> {
     let key: SafeObjectKey;
     try {
       key = assertSafeObjectKey(rawKey);
@@ -220,6 +312,9 @@ export class S3StorageAdapter implements ObjectStorageAdapter {
         new GetObjectCommand({
           Bucket: this.bucket,
           Key: key,
+          ...(options?.range
+            ? { Range: `bytes=${options.range.start}-${options.range.end}` }
+            : {}),
         })
       );
       if (!res.Body) {

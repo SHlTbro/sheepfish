@@ -58,6 +58,8 @@ import {
 } from "./helpers/test-env";
 import {
   makeFakeQuickTimeMov,
+  makeStaticGif,
+  makeStaticWebp,
   makeTestGif,
   makeTestMp4,
   makeTestWebp,
@@ -826,5 +828,208 @@ describe("Slice 3 HTTP API Route Boundaries & Range Streaming seam (real Postgre
     expect(delCostumeRes.status).toBe(200);
     expect(await rt.storage.getObject(photoJson.media.objectKey)).toBeNull();
     expect(await rt.storage.getObject(clipJson.media.objectKey)).toBeNull();
+  });
+
+  it("enforces interrogate security regressions: spoofed MP4/GIF/WebP, control-char watermark, link scope/cover consistency, userinfo URLs, concurrent short_clip uploads, and RFC 9110 Range handling", async () => {
+    const token = await loginAsAdmin();
+    const rt = await getRuntime();
+    const costume = await createSampleCostume(rt.db, { slug: "regression-costume" });
+    const cookieHeader = `sheepfish_admin_session=${token}`;
+    const ctxId = { params: Promise.resolve({ id: String(costume.id) }) };
+
+    const ftypCompatQt = Buffer.alloc(20);
+    ftypCompatQt.writeUInt32BE(20, 0);
+    Buffer.from("ftypisom", "ascii").copy(ftypCompatQt, 4);
+    Buffer.from("qt  ", "ascii").copy(ftypCompatQt, 16);
+    expect(
+      await uploadCostumeShortClip({
+        db: rt.db,
+        storage: rt.storage,
+        costumeId: costume.id,
+        buffer: ftypCompatQt,
+      })
+    ).toEqual({ ok: false, code: "INVALID_CLIP_TYPE" });
+
+    const ftypScript = Buffer.concat([
+      Buffer.from([0, 0, 0, 16]),
+      Buffer.from("ftypisom\x00\x00\x02\x00<script>alert(1)</script>", "ascii"),
+    ]);
+    expect(
+      await uploadCostumeShortClip({
+        db: rt.db,
+        storage: rt.storage,
+        costumeId: costume.id,
+        buffer: ftypScript,
+      })
+    ).toEqual({ ok: false, code: "INVALID_CLIP_TYPE" });
+
+    expect(
+      await uploadCostumeShortClip({
+        db: rt.db,
+        storage: rt.storage,
+        costumeId: costume.id,
+        buffer: await makeStaticGif(),
+      })
+    ).toEqual({ ok: false, code: "INVALID_CLIP_TYPE" });
+
+    expect(
+      await uploadCostumeShortClip({
+        db: rt.db,
+        storage: rt.storage,
+        costumeId: costume.id,
+        buffer: await makeStaticWebp(),
+      })
+    ).toEqual({ ok: false, code: "INVALID_CLIP_TYPE" });
+
+    const gifPolyglot = Buffer.concat([
+      await makeTestGif(),
+      Buffer.from("<script>alert(1)</script>", "ascii"),
+    ]);
+    expect(
+      await uploadCostumeShortClip({
+        db: rt.db,
+        storage: rt.storage,
+        costumeId: costume.id,
+        buffer: gifPolyglot,
+      })
+    ).toEqual({ ok: false, code: "INVALID_CLIP_TYPE" });
+
+    const pngWithCtrlWm = await uploadCostumeGalleryPhoto({
+      db: rt.db,
+      storage: rt.storage,
+      costumeId: costume.id,
+      buffer: await makeTestPng(120, 160, { r: 210, g: 140, b: 170 }),
+      watermarkEnabled: true,
+      watermarkText: "bad\x07wm",
+    });
+    expect(pngWithCtrlWm.ok).toBe(true);
+
+    const concurrentClips = await Promise.all([
+      uploadCostumeShortClip({
+        db: rt.db,
+        storage: rt.storage,
+        costumeId: costume.id,
+        buffer: makeTestMp4(),
+      }),
+      uploadCostumeShortClip({
+        db: rt.db,
+        storage: rt.storage,
+        costumeId: costume.id,
+        buffer: await makeTestGif(),
+      }),
+      uploadCostumeShortClip({
+        db: rt.db,
+        storage: rt.storage,
+        costumeId: costume.id,
+        buffer: await makeTestWebp(),
+      }),
+    ]);
+    expect(concurrentClips.every((res) => res.ok)).toBe(true);
+
+    const finalMedia = await listAdminCostumeMedia({ db: rt.db, costumeId: costume.id });
+    expect(finalMedia.shortClip).not.toBeNull();
+    if (finalMedia.shortClip) {
+      const segments = finalMedia.shortClip.objectKey.split("/");
+      const multiRangeRes = await getMediaRoute(
+        new NextRequest(`http://127.0.0.1${finalMedia.shortClip.publicUrl}`, {
+          headers: { range: "bytes=0-1, 2-3" },
+        }),
+        { params: Promise.resolve({ key: segments }) }
+      );
+      expect(multiRangeRes.status).toBe(200);
+
+      const hugeEndRes = await getMediaRoute(
+        new NextRequest(`http://127.0.0.1${finalMedia.shortClip.publicUrl}`, {
+          headers: { range: "bytes=0-99999999999999999999999" },
+        }),
+        { params: Promise.resolve({ key: segments }) }
+      );
+      expect(hugeEndRes.status).toBe(206);
+      expect(hugeEndRes.headers.get("content-range")).toBe(
+        `bytes 0-${finalMedia.shortClip.sizeBytes - 1}/${finalMedia.shortClip.sizeBytes}`
+      );
+    }
+
+    const uploadedCover = await uploadExternalVideoLinkCover({
+      db: rt.db,
+      storage: rt.storage,
+      costumeId: costume.id,
+      buffer: await makeTestPng(80, 80, { r: 80, g: 120, b: 200 }),
+    });
+    expect(uploadedCover.ok).toBe(true);
+    if (!uploadedCover.ok) return;
+
+    const mismatchLink = await createExternalVideoLink({
+      db: rt.db,
+      costumeId: costume.id,
+      input: {
+        platform: "douyin",
+        title: "错配封面",
+        url: "https://www.douyin.com/video/111",
+        coverImageUrl: uploadedCover.publicUrl,
+        coverObjectKey: null,
+      },
+    });
+    expect(mismatchLink.ok).toBe(false);
+
+    const userinfoUrlLink = await createExternalVideoLink({
+      db: rt.db,
+      costumeId: costume.id,
+      input: {
+        platform: "douyin",
+        title: "伪装域",
+        url: "https://www.douyin.com@evil.example/fake",
+      },
+    });
+    expect(userinfoUrlLink.ok).toBe(false);
+
+    const packingLink = await createExternalVideoLink({
+      db: rt.db,
+      costumeId: costume.id,
+      scope: "costume_packing",
+      input: {
+        platform: "xiaohongshu",
+        title: "打包专用外链",
+        url: "https://www.xiaohongshu.com/explore/pack123",
+      },
+    });
+    expect(packingLink.ok).toBe(true);
+    if (!packingLink.ok) return;
+
+    const hijackPutRes = await updateCostumeLinkRoute(
+      new NextRequest(`http://127.0.0.1/api/admin/costumes/${costume.id}/links/${packingLink.link.id}`, {
+        method: "PUT",
+        headers: { cookie: cookieHeader, "content-type": "application/json" },
+        body: JSON.stringify({
+          platform: "xiaohongshu",
+          title: "被劫持",
+          url: "https://www.xiaohongshu.com/explore/hijack",
+        }),
+      }),
+      { params: Promise.resolve({ id: String(costume.id), linkId: String(packingLink.link.id) }) }
+    );
+    expect(hijackPutRes.status).toBe(404);
+
+    const hijackDelRes = await deleteCostumeLinkRoute(
+      new NextRequest(`http://127.0.0.1/api/admin/costumes/${costume.id}/links/${packingLink.link.id}`, {
+        method: "DELETE",
+        headers: { cookie: cookieHeader },
+      }),
+      { params: Promise.resolve({ id: String(costume.id), linkId: String(packingLink.link.id) }) }
+    );
+    expect(hijackDelRes.status).toBe(404);
+
+    const oversizedHeaderRes = await uploadCostumeMediaRoute(
+      new NextRequest(`http://127.0.0.1/api/admin/costumes/${costume.id}/media`, {
+        method: "POST",
+        headers: {
+          cookie: cookieHeader,
+          "content-length": String(MAX_SHORT_CLIP_BYTES + 2 * 1024 * 1024),
+        },
+        body: "tiny",
+      }),
+      ctxId
+    );
+    expect(oversizedHeaderRes.status).toBe(413);
   });
 });

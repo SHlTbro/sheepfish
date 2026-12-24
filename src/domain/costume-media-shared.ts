@@ -24,30 +24,6 @@ export const externalVideoLinkScopeSchema = z.enum(EXTERNAL_VIDEO_LINK_SCOPES);
 export const MAX_SHORT_CLIP_BYTES = 15 * 1024 * 1024;
 export const MAX_SHORT_CLIP_MB = 15;
 
-export interface PublicCostumeMediaItem {
-  id: number;
-  kind: CostumeMediaKind;
-  publicUrl: string;
-  posterUrl: string | null;
-  watermarked: boolean;
-  mimeType: string;
-  sizeBytes: number;
-  width: number | null;
-  height: number | null;
-  sortOrder: number;
-}
-
-export interface PublicExternalVideoLink {
-  id: number;
-  scope: ExternalVideoLinkScope;
-  platform: VideoPlatform;
-  title: string;
-  url: string;
-  shareToken: string;
-  coverImageUrl: string | null;
-  sortOrder: number;
-}
-
 export const serializableAdminCostumeMediaSchema = z.object({
   id: z.number().int().positive(),
   costumeId: z.number().int().positive(),
@@ -68,6 +44,11 @@ export type SerializableAdminCostumeMedia = z.infer<
   typeof serializableAdminCostumeMediaSchema
 >;
 
+export type PublicCostumeMediaItem = Omit<
+  SerializableAdminCostumeMedia,
+  "costumeId" | "objectKey" | "createdAt"
+>;
+
 export const serializableAdminExternalVideoLinkSchema = z.object({
   id: z.number().int().positive(),
   scope: externalVideoLinkScopeSchema,
@@ -84,6 +65,11 @@ export const serializableAdminExternalVideoLinkSchema = z.object({
 
 export type SerializableAdminExternalVideoLink = z.infer<
   typeof serializableAdminExternalVideoLinkSchema
+>;
+
+export type PublicExternalVideoLink = Omit<
+  SerializableAdminExternalVideoLink,
+  "costumeId" | "coverObjectKey" | "createdAt"
 >;
 
 export const adminMediaListResponseSchema = z.object({

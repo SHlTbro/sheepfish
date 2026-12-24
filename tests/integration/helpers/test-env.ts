@@ -9,7 +9,6 @@ import { LocalDiskStorageAdapter } from "@/storage/adapter";
 
 export const TEST_DATABASE_URL =
   process.env.TEST_DATABASE_URL ??
-  process.env.DATABASE_URL ??
   "postgresql://sheepfish:sheepfish@127.0.0.1:5432/sheepfish_test";
 
 export async function truncateAllTables(db: Database): Promise<void> {

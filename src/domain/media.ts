@@ -57,6 +57,12 @@ export type UploadShortClipResult =
       code: "EMPTY_FILE" | "FILE_TOO_LARGE" | "INVALID_CLIP_TYPE";
     };
 
+const XML_ILLEGAL_CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+
+function sanitizeWatermarkText(raw: string): string {
+  return raw.replace(XML_ILLEGAL_CONTROL_CHARS, "").trim().slice(0, 80);
+}
+
 function escapeSvgXml(raw: string): string {
   return raw
     .replace(/&/g, "&amp;")
@@ -71,7 +77,7 @@ function buildWatermarkSvg(params: {
   height: number;
   text: string;
 }): Buffer {
-  const safeText = escapeSvgXml(params.text.trim().slice(0, 60));
+  const safeText = escapeSvgXml(sanitizeWatermarkText(params.text));
   const minDim = Math.max(64, Math.min(params.width, params.height));
   const diagonalFontSize = Math.max(14, Math.min(44, Math.round(minDim * 0.065)));
   const badgeFontSize = Math.max(12, Math.min(24, Math.round(minDim * 0.042)));
@@ -108,12 +114,52 @@ function buildWatermarkSvg(params: {
   return Buffer.from(svg, "utf8");
 }
 
+const DISALLOWED_MP4_BRANDS = new Set(["qt  ", "M4A ", "M4B ", "M4P ", "M4V?"]);
+
+function hasVideoHandlerInBox(buffer: Buffer, start: number, end: number): boolean {
+  let offset = start;
+  while (offset + 8 <= end) {
+    const rawSize = buffer.readUInt32BE(offset);
+    const type = buffer.subarray(offset + 4, offset + 8).toString("ascii");
+    let headerSize = 8;
+    let boxSize = rawSize;
+    if (rawSize === 1) {
+      if (offset + 16 > end) return false;
+      const big = buffer.readBigUInt64BE(offset + 8);
+      if (big > BigInt(end - offset)) return false;
+      boxSize = Number(big);
+      headerSize = 16;
+    } else if (rawSize === 0) {
+      boxSize = end - offset;
+    }
+    if (boxSize < headerSize || offset + boxSize > end) {
+      return false;
+    }
+    const payloadStart = offset + headerSize;
+    const payloadEnd = offset + boxSize;
+    if (type === "hdlr") {
+      if (payloadStart + 12 <= payloadEnd) {
+        const handlerType = buffer.subarray(payloadStart + 8, payloadStart + 12).toString("ascii");
+        if (handlerType === "vide") {
+          return true;
+        }
+      }
+    } else if (type === "trak" || type === "mdia" || type === "moov") {
+      if (hasVideoHandlerInBox(buffer, payloadStart, payloadEnd)) {
+        return true;
+      }
+    }
+    offset = payloadEnd;
+  }
+  return false;
+}
+
 function isValidMp4Buffer(buffer: Buffer): boolean {
-  if (buffer.length < 16) {
+  if (buffer.length < 24) {
     return false;
   }
   const ftypSize = buffer.readUInt32BE(0);
-  if (ftypSize < 16 || ftypSize > buffer.length) {
+  if (ftypSize < 16 || ftypSize % 4 !== 0 || ftypSize > buffer.length) {
     return false;
   }
   if (buffer.subarray(4, 8).toString("ascii") !== "ftyp") {
@@ -121,20 +167,58 @@ function isValidMp4Buffer(buffer: Buffer): boolean {
   }
 
   const majorBrand = buffer.subarray(8, 12).toString("ascii");
-  if (majorBrand === "qt  ") {
+  if (DISALLOWED_MP4_BRANDS.has(majorBrand)) {
     return false;
   }
-  if (ALLOWED_MP4_BRANDS.has(majorBrand)) {
-    return true;
-  }
 
+  let hasAllowedBrand = ALLOWED_MP4_BRANDS.has(majorBrand);
   for (let offset = 16; offset + 4 <= ftypSize; offset += 4) {
     const brand = buffer.subarray(offset, offset + 4).toString("ascii");
+    if (brand === "qt  ") {
+      return false;
+    }
     if (ALLOWED_MP4_BRANDS.has(brand)) {
-      return true;
+      hasAllowedBrand = true;
     }
   }
-  return false;
+  if (!hasAllowedBrand) {
+    return false;
+  }
+
+  let offset = ftypSize;
+  let hasMoovWithVideo = false;
+  let hasMdat = false;
+  while (offset < buffer.length) {
+    if (offset + 8 > buffer.length) {
+      return false;
+    }
+    const rawSize = buffer.readUInt32BE(offset);
+    const type = buffer.subarray(offset + 4, offset + 8).toString("ascii");
+    let headerSize = 8;
+    let boxSize = rawSize;
+    if (rawSize === 1) {
+      if (offset + 16 > buffer.length) return false;
+      const big = buffer.readBigUInt64BE(offset + 8);
+      if (big > BigInt(buffer.length - offset)) return false;
+      boxSize = Number(big);
+      headerSize = 16;
+    } else if (rawSize === 0) {
+      boxSize = buffer.length - offset;
+    }
+    if (boxSize < headerSize || offset + boxSize > buffer.length) {
+      return false;
+    }
+    if (type === "moov") {
+      if (hasVideoHandlerInBox(buffer, offset + headerSize, offset + boxSize)) {
+        hasMoovWithVideo = true;
+      }
+    } else if (type === "mdat") {
+      hasMdat = true;
+    }
+    offset += boxSize;
+  }
+
+  return offset === buffer.length && hasMoovWithVideo && hasMdat;
 }
 
 function hasGifHeader(buffer: Buffer): boolean {
@@ -252,9 +336,12 @@ export async function uploadShortClip(params: {
     mimeType = "video/mp4";
     ext = "mp4";
   } else if (hasGifHeader(params.buffer)) {
+    if (params.buffer[params.buffer.length - 1] !== 0x3b) {
+      return { ok: false, code: "INVALID_CLIP_TYPE" };
+    }
     try {
       const meta = await sharp(params.buffer, { animated: true, failOn: "error" }).metadata();
-      if (meta.format !== "gif") {
+      if (meta.format !== "gif" || (meta.pages ?? 1) <= 1) {
         return { ok: false, code: "INVALID_CLIP_TYPE" };
       }
       mimeType = "image/gif";
@@ -267,7 +354,7 @@ export async function uploadShortClip(params: {
   } else if (hasWebpHeader(params.buffer)) {
     try {
       const meta = await sharp(params.buffer, { animated: true, failOn: "error" }).metadata();
-      if (meta.format !== "webp") {
+      if (meta.format !== "webp" || (meta.pages ?? 1) <= 1) {
         return { ok: false, code: "INVALID_CLIP_TYPE" };
       }
       mimeType = "image/webp";

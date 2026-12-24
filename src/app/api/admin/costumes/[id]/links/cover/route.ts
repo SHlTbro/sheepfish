@@ -1,16 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import {
+  costumeExists,
   deleteUnreferencedLinkCover,
   uploadExternalVideoLinkCover,
 } from "@/domain/costume-media";
-import { MAX_IMAGE_MB } from "@/domain/media";
+import { MAX_IMAGE_BYTES, MAX_IMAGE_MB } from "@/domain/media";
 import { requireAdminApi } from "@/lib/admin-auth";
 import { parsePositiveIntId } from "@/lib/costume-shared";
 import { getRuntime } from "@/lib/runtime";
 import { parseJsonBody } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
+
+const MULTIPART_OVERHEAD_BYTES = 1024 * 1024;
 
 const deleteCoverBodySchema = z.object({
   objectKey: z.string().trim().min(1).max(255),
@@ -31,6 +34,25 @@ export async function POST(
     return NextResponse.json({ error: "未找到该服装套组" }, { status: 404 });
   }
 
+  const rawContentLength = request.headers.get("content-length");
+  if (rawContentLength) {
+    const contentLength = Number.parseInt(rawContentLength, 10);
+    if (
+      Number.isFinite(contentLength) &&
+      contentLength > MAX_IMAGE_BYTES + MULTIPART_OVERHEAD_BYTES
+    ) {
+      return NextResponse.json(
+        { error: `封面图不能超过 ${MAX_IMAGE_MB}MB，请压缩后重试` },
+        { status: 413 }
+      );
+    }
+  }
+
+  const runtime = await getRuntime();
+  if (!(await costumeExists({ db: runtime.db, costumeId }))) {
+    return NextResponse.json({ error: "未找到该服装套组" }, { status: 404 });
+  }
+
   let formData: FormData;
   try {
     formData = await request.formData();
@@ -42,9 +64,17 @@ export async function POST(
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "请选择要上传的封面图" }, { status: 400 });
   }
+  if (file.size === 0) {
+    return NextResponse.json({ error: "上传文件为空" }, { status: 400 });
+  }
+  if (file.size > MAX_IMAGE_BYTES) {
+    return NextResponse.json(
+      { error: `封面图不能超过 ${MAX_IMAGE_MB}MB，请压缩后重试` },
+      { status: 413 }
+    );
+  }
 
   const buffer = Buffer.from(await file.arrayBuffer());
-  const runtime = await getRuntime();
   const result = await uploadExternalVideoLinkCover({
     db: runtime.db,
     storage: runtime.storage,

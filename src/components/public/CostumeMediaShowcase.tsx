@@ -31,7 +31,7 @@ export function CostumeMediaShowcase({
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [videoPaused, setVideoPaused] = useState(false);
-  const touchStartXRef = useRef<number | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const safePhotoIndex =
@@ -39,6 +39,30 @@ export function CostumeMediaShowcase({
   const activePhoto = galleryPhotos[safePhotoIndex] ?? null;
   const posterUrl = shortClip?.posterUrl ?? galleryPhotos[0]?.publicUrl ?? undefined;
   const initialChar = characterName.slice(0, 1) || "衣";
+
+  useEffect(() => {
+    if (!shortClip || shortClip.mimeType !== "video/mp4" || activeMode !== "clip") {
+      return;
+    }
+    const el = videoRef.current;
+    if (!el) return;
+    let cancelled = false;
+    const playPromise = el.play();
+    if (playPromise && typeof playPromise.then === "function") {
+      playPromise
+        .then(() => {
+          if (!cancelled) setVideoPaused(false);
+        })
+        .catch(() => {
+          if (!cancelled) setVideoPaused(true);
+        });
+    } else if (el.paused) {
+      setVideoPaused(true);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [shortClip, activeMode]);
 
   useEffect(() => {
     if (!lightboxOpen || galleryPhotos.length === 0) return;
@@ -65,20 +89,24 @@ export function CostumeMediaShowcase({
     setActivePhotoIndex((prev) => (prev + 1) % galleryPhotos.length);
   }
 
-  function handleTouchStart(clientX: number) {
-    touchStartXRef.current = clientX;
+  function handleTouchStart(clientX: number, clientY: number) {
+    touchStartRef.current = { x: clientX, y: clientY };
   }
 
-  function handleTouchEnd(clientX: number) {
-    if (touchStartXRef.current === null || galleryPhotos.length <= 1) {
-      touchStartXRef.current = null;
+  function handleTouchEnd(clientX: number, clientY: number) {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || galleryPhotos.length <= 1) {
       return;
     }
-    const delta = clientX - touchStartXRef.current;
-    touchStartXRef.current = null;
-    if (delta > 40) {
+    const deltaX = clientX - start.x;
+    const deltaY = clientY - start.y;
+    if (Math.abs(deltaX) <= 40 || Math.abs(deltaX) <= Math.abs(deltaY)) {
+      return;
+    }
+    if (deltaX > 0) {
       handlePrevPhoto();
-    } else if (delta < -40) {
+    } else {
       handleNextPhoto();
     }
   }
@@ -208,11 +236,11 @@ export function CostumeMediaShowcase({
             data-testid="costume-gallery-panel"
             onTouchStart={(event) => {
               const firstTouch = event.touches[0];
-              if (firstTouch) handleTouchStart(firstTouch.clientX);
+              if (firstTouch) handleTouchStart(firstTouch.clientX, firstTouch.clientY);
             }}
             onTouchEnd={(event) => {
               const changedTouch = event.changedTouches[0];
-              if (changedTouch) handleTouchEnd(changedTouch.clientX);
+              if (changedTouch) handleTouchEnd(changedTouch.clientX, changedTouch.clientY);
             }}
             className="relative aspect-[3/4] w-full bg-[var(--canvas)]"
           >

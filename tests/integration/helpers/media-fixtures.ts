@@ -152,7 +152,31 @@ export function makeFakeQuickTimeMov(): Buffer {
   );
 }
 
+const TWO_FRAME_ANIMATED_GIF_HEX =
+  "47494638396102000200f00000ff00000000ff21ff0b4e45545343415045322e300301000000" +
+  "21f904040a0000002c0000000002000200000202440100" +
+  "21f904040a0000002c00000000020002000002024c01003b";
+
 export async function makeTestGif(width = 48, height = 48): Promise<Buffer> {
+  const base = Buffer.from(TWO_FRAME_ANIMATED_GIF_HEX, "hex");
+  if (width === 2 && height === 2) {
+    return base;
+  }
+  return sharp(base, { animated: true, failOn: "error" })
+    .resize({ width, height, kernel: "nearest" })
+    .gif({ delay: [100, 100], loop: 0 })
+    .toBuffer();
+}
+
+export async function makeTestWebp(width = 48, height = 48): Promise<Buffer> {
+  const base = Buffer.from(TWO_FRAME_ANIMATED_GIF_HEX, "hex");
+  return sharp(base, { animated: true, failOn: "error" })
+    .resize({ width, height, kernel: "nearest" })
+    .webp({ quality: 85, delay: [100, 100], loop: 0 })
+    .toBuffer();
+}
+
+export async function makeStaticGif(width = 48, height = 48): Promise<Buffer> {
   return sharp({
     create: { width, height, channels: 4, background: { r: 230, g: 120, b: 170, alpha: 1 } },
   })
@@ -160,7 +184,7 @@ export async function makeTestGif(width = 48, height = 48): Promise<Buffer> {
     .toBuffer();
 }
 
-export async function makeTestWebp(width = 48, height = 48): Promise<Buffer> {
+export async function makeStaticWebp(width = 48, height = 48): Promise<Buffer> {
   return sharp({
     create: { width, height, channels: 4, background: { r: 100, g: 180, b: 230, alpha: 1 } },
   })

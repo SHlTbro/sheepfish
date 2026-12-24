@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import {
+  costumeExists,
   getDefaultWatermarkText,
   listAdminCostumeMedia,
   MAX_GALLERY_PHOTOS_PER_COSTUME,
@@ -10,16 +11,19 @@ import {
 } from "@/domain/costume-media";
 import {
   costumeMediaKindSchema,
+  MAX_SHORT_CLIP_BYTES,
   MAX_SHORT_CLIP_MB,
 } from "@/domain/costume-media-shared";
 import { getAdminCostumeById } from "@/domain/costume";
-import { MAX_IMAGE_MB } from "@/domain/media";
+import { MAX_IMAGE_BYTES, MAX_IMAGE_MB } from "@/domain/media";
 import { requireAdminApi } from "@/lib/admin-auth";
 import { parsePositiveIntId } from "@/lib/costume-shared";
 import { getRuntime } from "@/lib/runtime";
 import { parseJsonBody } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
+
+const MULTIPART_OVERHEAD_BYTES = 1024 * 1024;
 
 const reorderBodySchema = z.object({
   orderedIds: z.array(z.number().int().positive()).min(1).max(MAX_GALLERY_PHOTOS_PER_COSTUME),
@@ -76,6 +80,25 @@ export async function POST(
     return NextResponse.json({ error: "未找到该服装套组" }, { status: 404 });
   }
 
+  const rawContentLength = request.headers.get("content-length");
+  if (rawContentLength) {
+    const contentLength = Number.parseInt(rawContentLength, 10);
+    const maxRequestBytes = Math.max(MAX_IMAGE_BYTES, MAX_SHORT_CLIP_BYTES) + MULTIPART_OVERHEAD_BYTES;
+    if (Number.isFinite(contentLength) && contentLength > maxRequestBytes) {
+      return NextResponse.json(
+        {
+          error: `上身短展示仅支持 ${MAX_SHORT_CLIP_MB}MB 以内的 MP4/WebP/GIF，长视频请添加抖音或小红书外链卡片`,
+        },
+        { status: 413 }
+      );
+    }
+  }
+
+  const runtime = await getRuntime();
+  if (!(await costumeExists({ db: runtime.db, costumeId }))) {
+    return NextResponse.json({ error: "未找到该服装套组" }, { status: 404 });
+  }
+
   let formData: FormData;
   try {
     formData = await request.formData();
@@ -92,9 +115,24 @@ export async function POST(
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "请选择要上传的媒体文件" }, { status: 400 });
   }
+  if (file.size === 0) {
+    return NextResponse.json({ error: "上传文件为空" }, { status: 400 });
+  }
+  const maxAllowedBytes =
+    parsedKind.data === "gallery_photo" ? MAX_IMAGE_BYTES : MAX_SHORT_CLIP_BYTES;
+  if (file.size > maxAllowedBytes) {
+    return NextResponse.json(
+      {
+        error:
+          parsedKind.data === "gallery_photo"
+            ? `实拍图不能超过 ${MAX_IMAGE_MB}MB，请压缩后重试`
+            : `上身短展示仅支持 ${MAX_SHORT_CLIP_MB}MB 以内的 MP4/WebP/GIF，长视频请添加抖音或小红书外链卡片`,
+      },
+      { status: 413 }
+    );
+  }
 
   const buffer = Buffer.from(await file.arrayBuffer());
-  const runtime = await getRuntime();
 
   if (parsedKind.data === "gallery_photo") {
     const rawWatermarkEnabled = formData.get("watermarkEnabled");

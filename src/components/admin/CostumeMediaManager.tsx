@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowDown,
@@ -26,6 +26,7 @@ import {
   MAX_SHORT_CLIP_MB,
   VIDEO_PLATFORM_LABELS,
   VIDEO_PLATFORMS,
+  videoPlatformSchema,
   type SerializableAdminCostumeMedia,
   type SerializableAdminExternalVideoLink,
   type VideoPlatform,
@@ -121,6 +122,26 @@ export function CostumeMediaManager({
   const [linkError, setLinkError] = useState<string | null>(null);
   const [linkNotice, setLinkNotice] = useState<string | null>(null);
   const [unsavedCoverKeys, setUnsavedCoverKeys] = useState<string[]>([]);
+  const unsavedCoverKeysRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    unsavedCoverKeysRef.current = unsavedCoverKeys;
+  }, [unsavedCoverKeys]);
+
+  useEffect(() => {
+    return () => {
+      const stale = unsavedCoverKeysRef.current;
+      if (stale.length === 0) return;
+      for (const key of stale) {
+        void fetch(`/api/admin/costumes/${costumeId}/links/cover`, {
+          method: "DELETE",
+          keepalive: true,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ objectKey: key }),
+        }).catch(() => undefined);
+      }
+    };
+  }, [costumeId]);
 
   const [pendingDelete, setPendingDelete] = useState<PendingDelete>(null);
   const [deletePending, setDeletePending] = useState(false);
@@ -345,6 +366,11 @@ export function CostumeMediaManager({
   }
 
   function handleStartEditLink(link: SerializableAdminExternalVideoLink) {
+    const staleKeys = unsavedCoverKeys.filter((k) => k !== link.coverObjectKey);
+    setUnsavedCoverKeys([]);
+    if (staleKeys.length > 0) {
+      void cleanupUnsavedCoverKeys(staleKeys);
+    }
     setLinkError(null);
     setLinkNotice(null);
     setLinkDraft({
@@ -541,8 +567,12 @@ export function CostumeMediaManager({
 
       const response = await fetch(endpoint, { method: "DELETE" });
       if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as { error?: string } | null;
-        setDeleteError(body?.error ?? "删除失败，请重试");
+        const parsed = adminMediaMutationResponseSchema.safeParse(
+          await response.json().catch(() => null)
+        );
+        setDeleteError(
+          parsed.success && parsed.data.error ? parsed.data.error : "删除失败，请重试"
+        );
         return;
       }
 
@@ -554,9 +584,15 @@ export function CostumeMediaManager({
         setClipNotice("已删除上身短展示并清理存储文件");
       } else {
         const removedId = pendingDelete.item.id;
+        const removedSavedCoverKey = pendingDelete.item.coverObjectKey;
         setLinks((prev) => prev.filter((item) => item.id !== removedId));
         if (linkDraft.editingId === removedId) {
+          const staleKeys = unsavedCoverKeys.filter((k) => k !== removedSavedCoverKey);
+          setUnsavedCoverKeys([]);
           setLinkDraft(createEmptyLinkDraft(links.filter((item) => item.id !== removedId)));
+          if (staleKeys.length > 0) {
+            void cleanupUnsavedCoverKeys(staleKeys);
+          }
         }
         setLinkNotice("已删除外链卡片");
       }
@@ -1038,14 +1074,17 @@ export function CostumeMediaManager({
             <h3 className="text-sm font-bold text-[var(--ink)]">
               {linkDraft.editingId !== null ? "编辑外链视频卡" : "新增外链视频卡"}
             </h3>
-            {linkDraft.editingId !== null ? (
+            {linkDraft.editingId !== null ||
+            linkDraft.coverObjectKey !== null ||
+            linkDraft.title.trim().length > 0 ||
+            linkDraft.url.trim().length > 0 ? (
               <button
                 type="button"
                 onClick={handleCancelLinkEdit}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--muted)] hover:text-[var(--ink)]"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>取消编辑</span>
+                <span>{linkDraft.editingId !== null ? "取消编辑" : "清空草稿"}</span>
               </button>
             ) : null}
           </div>
@@ -1062,9 +1101,9 @@ export function CostumeMediaManager({
                 id="link-platform-select"
                 value={linkDraft.platform}
                 onChange={(event) => {
-                  const val = event.target.value;
-                  if (val === "douyin" || val === "xiaohongshu") {
-                    setLinkDraft((prev) => ({ ...prev, platform: val }));
+                  const parsed = videoPlatformSchema.safeParse(event.target.value);
+                  if (parsed.success) {
+                    setLinkDraft((prev) => ({ ...prev, platform: parsed.data }));
                   }
                 }}
                 data-testid="link-platform-select"

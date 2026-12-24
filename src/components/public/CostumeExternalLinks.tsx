@@ -128,12 +128,12 @@ export function CostumeExternalLinks({ links }: CostumeExternalLinksProps) {
                 </div>
               </div>
 
-              {isToken ? (
+              {isToken || (showFeedback && !isCopied) ? (
                 <div className="mt-3 border-t border-[var(--border)] pt-2.5">
                   <input
                     readOnly
-                    value={link.shareToken}
-                    aria-label={`${link.title} 分享口令`}
+                    value={copyableValue}
+                    aria-label={`${link.title} ${isToken ? "分享口令" : "视频链接"}`}
                     onFocus={(event) => event.currentTarget.select()}
                     className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-xs text-[var(--ink)] outline-none"
                   />
@@ -150,7 +150,7 @@ export function CostumeExternalLinks({ links }: CostumeExternalLinksProps) {
                 >
                   {isCopied
                     ? `已复制${platformLabel}${isToken ? "口令" : "链接"}，打开 ${platformLabel} App 即可观看`
-                    : "当前浏览器不支持自动复制，请长按上方口令框手动复制"}
+                    : `当前浏览器不支持自动复制，请长按上方${isToken ? "口令框" : "链接框"}手动复制`}
                 </p>
               ) : null}
             </article>

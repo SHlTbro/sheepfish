@@ -22,7 +22,7 @@ import {
   type PublicRuleSection,
 } from "@/domain/rules-shared";
 import { uploadImage, type UploadImageResult } from "@/domain/media";
-import { extractZodFieldIssues, noNulString } from "@/lib/validation";
+import { extractZodFieldIssues, isSafeHttpUrl, noNulString } from "@/lib/validation";
 import { assertSafeObjectKey, type ObjectStorageAdapter } from "@/storage/adapter";
 
 export {
@@ -43,19 +43,9 @@ export const RULES_PACKING_SEED_KEY = "rules_packing_v1";
 export const packingImageKindSchema = z.enum(["step", "cover"]);
 export type PackingImageKind = z.infer<typeof packingImageKindSchema>;
 
-const CONTROL_OR_WHITESPACE_REGEX = /[\u0000-\u001f\u007f\s]/;
+export { isSafeHttpUrl };
 
-export function isSafeHttpUrl(raw: string): boolean {
-  if (!raw || CONTROL_OR_WHITESPACE_REGEX.test(raw)) {
-    return false;
-  }
-  try {
-    const parsed = new URL(raw);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
+const CONTROL_OR_WHITESPACE_REGEX = /[\u0000-\u001f\u007f\s]/;
 
 export function normalizePackingObjectKey(
   raw: string,

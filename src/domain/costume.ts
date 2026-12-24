@@ -573,7 +573,7 @@ export async function updateCostume(params: {
 
 export async function deleteCostume(params: {
   db: Database;
-  storage?: ObjectStorageAdapter;
+  storage: ObjectStorageAdapter;
   id: number;
 }): Promise<DeleteCostumeResult> {
   if (!isValidInt32Id(params.id)) {
@@ -612,9 +612,8 @@ export async function deleteCostume(params: {
       }
     }
 
-    if (candidateKeys.size === 0 || !params.storage) {
-      const keysToDelete: string[] = [];
-      return { keysToDelete };
+    if (candidateKeys.size === 0) {
+      return { keysToDelete: [] as string[] };
     }
 
     const keyList = [...candidateKeys];
@@ -647,10 +646,8 @@ export async function deleteCostume(params: {
     return { ok: false, code: "NOT_FOUND" };
   }
 
-  if (params.storage) {
-    for (const key of txResult.keysToDelete) {
-      await params.storage.deleteObject(key).catch(() => undefined);
-    }
+  for (const key of txResult.keysToDelete) {
+    await params.storage.deleteObject(key).catch(() => undefined);
   }
 
   return { ok: true };
