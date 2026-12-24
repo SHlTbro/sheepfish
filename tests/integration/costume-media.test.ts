@@ -170,7 +170,7 @@ describe("Slice 3 Costume Media & External Video Links domain seam (real Postgre
 
     let changedChannels = 0;
     for (let i = 0; i < plainPixels.length; i += 1) {
-      if (Math.abs(plainPixels[i] - watermarkedPixels[i]) >= 4) {
+      if (Math.abs((plainPixels[i] ?? 0) - (watermarkedPixels[i] ?? 0)) >= 4) {
         changedChannels += 1;
       }
     }

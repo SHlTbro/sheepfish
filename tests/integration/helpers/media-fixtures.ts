@@ -47,9 +47,9 @@ export function makeTestMp4(): Buffer {
     "avcC",
     Buffer.from([
       1,
-      sps[1],
-      sps[2],
-      sps[3],
+      sps[1] ?? 0x42,
+      sps[2] ?? 0xc0,
+      sps[3] ?? 0x0a,
       0xff,
       0xe1,
       (sps.length >> 8) & 0xff,

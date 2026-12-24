@@ -8,7 +8,6 @@ import {
   CalendarClock,
   CheckCircle2,
   ClipboardList,
-  Image as ImageIcon,
   Loader2,
   Save,
   Trash2,
@@ -811,17 +810,8 @@ export function AdminCostumeForm(props: AdminCostumeFormProps) {
       {props.mode === "edit" ? (
         <section
           aria-label="后续扩展模块预留区"
-          className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+          className="grid grid-cols-1 gap-3 sm:grid-cols-2"
         >
-          <div className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface)] p-4">
-            <div className="flex items-center gap-2 text-xs font-bold text-[var(--ink)]">
-              <ImageIcon className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
-              <span>实拍图与外链视频</span>
-            </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">
-              预留插槽：后续接入 WebP 压缩实拍图、一键防盗水印、5–10s 短展示与抖音/小红书外链卡。
-            </p>
-          </div>
           <div className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface)] p-4">
             <div className="flex items-center gap-2 text-xs font-bold text-[var(--ink)]">
               <ClipboardList className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />

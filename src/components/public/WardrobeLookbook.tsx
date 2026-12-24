@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   ChevronLeft,
   ChevronRight,
+  Film,
   RotateCcw,
   Search,
   Sparkles,
@@ -252,8 +253,28 @@ export function WardrobeLookbook({
                   data-testid={`costume-card-${item.slug}`}
                   className="group flex min-w-0 flex-col overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-xs transition hover:-translate-y-0.5 hover:border-[var(--accent)]/60 hover:shadow-md"
                 >
-                  <div className="relative flex aspect-[3/4] w-full flex-col justify-between bg-gradient-to-br from-[#fff3f7] via-[#fdf9f5] to-[#f7ecf1] p-3">
-                    <div className="flex min-w-0 items-start justify-between gap-1.5">
+                  <div className="relative flex aspect-[3/4] w-full flex-col justify-between overflow-hidden bg-gradient-to-br from-[#fff3f7] via-[#fdf9f5] to-[#f7ecf1] p-3">
+                    {item.coverImageUrl ? (
+                      <>
+                        <img
+                          src={item.coverImageUrl}
+                          alt={`${item.characterName} - ${item.title} 实拍封面`}
+                          loading="lazy"
+                          data-testid={`costume-cover-${item.slug}`}
+                          className="absolute inset-0 h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/35 to-transparent"
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/45 to-transparent"
+                        />
+                      </>
+                    ) : null}
+
+                    <div className="relative z-10 flex min-w-0 items-start justify-between gap-1.5">
                       <span className="min-w-0 flex-1 truncate rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink)] shadow-xs">
                         {item.ipSeries}
                       </span>
@@ -262,21 +283,37 @@ export function WardrobeLookbook({
                       </span>
                     </div>
 
-                    <div className="my-auto flex flex-col items-center justify-center text-center">
-                      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/85 text-lg font-bold text-[var(--accent-strong)] shadow-xs">
-                        {initialChar}
+                    {!item.coverImageUrl ? (
+                      <div className="relative z-10 my-auto flex flex-col items-center justify-center text-center">
+                        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/85 text-lg font-bold text-[var(--accent-strong)] shadow-xs">
+                          {initialChar}
+                        </div>
+                        <span className="mt-2 inline-flex items-center gap-1 text-[11px] text-[var(--muted)]">
+                          <Sparkles className="h-3 w-3 text-[var(--accent)]" aria-hidden="true" />
+                          <span>实拍图待上传</span>
+                        </span>
                       </div>
-                      <span className="mt-2 inline-flex items-center gap-1 text-[11px] text-[var(--muted)]">
-                        <Sparkles className="h-3 w-3 text-[var(--accent)]" aria-hidden="true" />
-                        <span>实拍图待上传</span>
-                      </span>
-                    </div>
+                    ) : null}
 
-                    <div className="flex items-baseline justify-between gap-1 rounded-2xl bg-white/85 px-2.5 py-1.5 backdrop-blur-xs">
-                      <span className="text-[11px] text-[var(--muted)]">租金</span>
-                      <span className="text-sm font-bold text-[var(--accent-strong)]">
-                        ¥{item.baseRentPrice}
-                      </span>
+                    <div className="relative z-10 mt-auto space-y-1.5">
+                      {item.hasShortClip ? (
+                        <div className="flex justify-start">
+                          <span
+                            data-testid={`costume-short-clip-badge-${item.slug}`}
+                            className="inline-flex items-center gap-1 rounded-full bg-[#1e1924]/85 px-2.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs"
+                          >
+                            <Film className="h-3 w-3 text-[#ff8ab4]" aria-hidden="true" />
+                            <span>短展示</span>
+                          </span>
+                        </div>
+                      ) : null}
+
+                      <div className="flex items-baseline justify-between gap-1 rounded-2xl bg-white/90 px-2.5 py-1.5 backdrop-blur-xs">
+                        <span className="text-[11px] text-[var(--muted)]">租金</span>
+                        <span className="text-sm font-bold text-[var(--accent-strong)]">
+                          ¥{item.baseRentPrice}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
